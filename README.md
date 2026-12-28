@@ -1,0 +1,54 @@
+# KH2 Ultrawide
+
+Ultrawide support for Kingdom Hearts II Final Mix (PC, Steam), as a mod for
+[Keyhole](https://github.com/Zexyen/Keyhole). It's meant for any screen wider than 16:9, and 16:9 looks the same
+as without it.
+
+The game already draws the scene as wide as the window but covers the sides with bars. This mod:
+
+- removes the bars and keeps models at the sides from disappearing
+- moves the HUD, the title and the shop to the edges of the screen
+- makes fades, dimmed screens and the backgrounds of menus fill the screen
+
+Menus other than the title and the shop stay in the middle. Pre-rendered films stay 16:9, as they would be
+distorted.
+
+It was tried at 3440x1440 and 5120x1440 on Linux. Windows, Gummi missions and the game over screen are untested.
+
+## Install
+
+In Keyhole's mod manager, install `Zexyen/KH2-Ultrawide`, turn it on and restart the game.
+
+By hand, copy `mod.yml` and `ultrawide.dll` into `mods/ultrawide/` in the game folder.
+
+[ReFined](https://codeberg.org/KH-ReFined/KH2-MAIN) has its own ultrawide support that changes the same code, so
+use one or the other. The mod uses the same plugin functions as OpenKH's Panacea, but it hasn't been tried there.
+
+If the mod doesn't recognise the game's code it changes nothing and says why in `ultrawide.log` in the game folder.
+
+## Build and test
+
+`ultrawide.dll` is in the repository because mods are installed straight from it, so copy it over after a build:
+
+    cargo build --release --target x86_64-pc-windows-gnu
+    cp target/x86_64-pc-windows-gnu/release/ultrawide.dll .
+    cargo test
+    KEYHOLE_GAME=<game folder> cargo test -- --ignored    # finds every place it changes in your copy of the game
+
+`play.py` checks the mod in the real game on Linux. It plays by itself with the mods you have installed, takes
+pictures of the title, menus, shop, save point, world map and fades, and reports any that don't fill the screen:
+
+    ./play.py <game folder> --mod .                             this folder's build at 3440x1440, all three runs
+    ./play.py <game folder> --mod . --size 5120x1440 garden     one run at another size
+    ./play.py <game folder>                                     only the mods you have installed
+
+The runs are `title`, `garden` and `world`. The last two need the randomizer's Garden of Assemblage mod. The
+game runs hidden with a copy of its Proton prefix, so your saves aren't touched. Steam has to be running, and
+you need gamescope, xdotool and ImageMagick.
+
+If it says it gave up waiting for the station, a key press got lost at the title. Run it again.
+
+## Credits
+
+The places it changes were found by studying [ReFined](https://codeberg.org/KH-ReFined/KH2-MAIN). None of its
+code or files are used.

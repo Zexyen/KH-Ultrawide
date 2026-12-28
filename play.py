@@ -131,7 +131,7 @@ class Game:
         self.wait(done, 30, file.name)
         seams = self.seams(file)
         self.bad += [name] * bool(seams)
-        print(f"{name}: " + (f"seam at x = {seams}" if seams else "ok"), flush=True)
+        print(f"{name}: " + (f"seam at {seams}" if seams else "ok"), flush=True)
 
     def pictures(self, name, count):
         for i in range(count):
@@ -139,23 +139,30 @@ class Game:
 
     def seams(self, file):
         """Columns near the edges of 16:9 or the screen where the picture changes from top to bottom."""
-        gray = subprocess.run(["magick", file, "-colorspace", "Gray", "-depth", "8", "gray:-"], check=True, capture_output=True).stdout
-        side = (self.width - self.height * 16 // 9) // 2
+        width, height, turn = self.width, self.height, []
+        side = (width - height * 16 // 9) // 2
+        if side <= 0:
+            # Taller than 16:9, so turn the picture on its side and look for rows.
+            width, height, turn = height, width, ["-transpose"]
+            side = (width - height * 9 // 16) // 2
         if side <= 0:
             return []
-        rows = [gray[y * self.width:][:self.width] for y in range(0, self.height, 4)]
-        reach = self.height // 18
+        gray = subprocess.run(["magick", file, *turn, "-colorspace", "Gray", "-depth", "8", "gray:-"], check=True, capture_output=True).stdout
+        rows = [gray[y * width:][:width] for y in range(0, height, 4)]
+        reach = min(self.height // 18, side - 8)
+        # Text boxes in the menus end just inside the top and bottom of 16:9.
+        inside = 4 if turn else reach // 4
 
         def step(a, b):
             """Whether most rows get brighter from column a to b, or most get darker."""
             change = [row[b] - row[a] for row in rows]
             return max(sum(c > 4 for c in change), sum(c < -4 for c in change)) > len(rows) * 0.5
-        near = [*range(side - reach, side + reach // 4), *range(self.width - side - reach // 4, self.width - side + reach)]
+        near = [*range(side - reach, side + inside), *range(width - side - inside, width - side + reach)]
         # A line or a slope is not a seam, so it has to be even on both sides.
         found = [x for x in near if step(x - 2, x + 2) and not step(x - 8, x - 2) and not step(x + 2, x + 8)]
         # It shows in several columns then. The beams of light in the menus can do so in one.
         found = [x for x in found if x - 1 in found and x + 1 in found]
-        return [x for x, y in ((0, 5), (self.width - 1, self.width - 6)) if step(x, y)] + found
+        return [x for x, y in ((0, 5), (width - 1, width - 6)) if step(x, y)] + found
 
     def room(self):
         return self.read(ROOM, "BB")

@@ -1,8 +1,8 @@
-//! Ultrawide support for Kingdom Hearts II, as a plugin for Keyhole or Panacea.
+//! Ultrawide and 16:10 support for Kingdom Hearts II, as a plugin for Keyhole or Panacea.
 //!
-//! The game already draws the scene as wide as the window, then paints bars over everything outside
-//! 16:9. This removes the bars, stops the game from skipping models beside the 16:9 view, moves the
-//! HUD, the title and the shop out to the edges and widens fades and the backgrounds of menus.
+//! The game already draws the scene as big as the window, then paints bars over everything outside
+//! 16:9. This removes the bars, stops the game from skipping models outside the 16:9 view and stretches
+//! fades and the backgrounds of menus. On wider screens the HUD, the title and the shop move to the edges.
 //! It finds the code by its bytes, so other releases should work too if that code didn't change.
 #![cfg(any(windows, test))]
 use std::arch::naked_asm;
@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering:
 
 /// How far the screen reaches past each side of the 512 wide 4:3 layout. The game only knows 16:9's 85.
 static MARGIN: AtomicI32 = AtomicI32::new(85);
+/// How far it reaches past the top and bottom of 16:9's 416 lines, on screens taller than that.
+static TALL: AtomicI32 = AtomicI32::new(0);
 
 /// Turns the 85 or -85 in eax that anchors something to the right or left into the real margin.
 #[unsafe(naked)]
@@ -113,16 +115,13 @@ macro_rules! left {
 left!(eax_left, "eax", "[rax + 1]");
 left!(edx_left, "edx", "[rdx + 1]");
 
-/// The black bars beside the game. They fill what this size leaves of the window, and its width was just
-/// cut to 16:9, so take the full one.
-/// Setting the view's scale instead would stretch the HUD, which uses it too.
+/// The black bars around the game. They fill what this size leaves of the window, and it was just cut to
+/// 16:9, so take the full one. Setting the view's scale instead would stretch the HUD, which uses it too.
 #[unsafe(naked)]
 extern "C" fn picture() {
     naked_asm!(
-        "movss [rbx + 4], xmm1", "cmp dword ptr [rip + {m}], 85", "jle 2f",
-        "movss xmm0, [rbx]", "mulss xmm0, [rcx + 0x20]",
-        "2: movss [rbx], xmm0", "ret",
-        m = sym MARGIN
+        "movss xmm0, [rbx]", "mulss xmm0, [rcx + 0x20]", "movss [rbx], xmm0",
+        "movss xmm1, [rbx + 4]", "mulss xmm1, [rcx + 0x24]", "movss [rbx + 4], xmm1", "ret"
     )
 }
 
@@ -226,47 +225,67 @@ extern "C" fn quads() {
 }
 
 unsafe extern "win64" fn widen_buffer(buffer: &Buffer, count: i32, kind: u32) {
-    let margin = MARGIN.load(Relaxed);
+    let (margin, tall) = (MARGIN.load(Relaxed), TALL.load(Relaxed));
     let part = PART.load(Relaxed);
     // 8 is a list of quads, 6 a strip. This memory is very slow to read, and the Garden of Assemblage has enough
     // steam to take 13 ms a frame. Of what isn't a picture, only single strips ever fill the screen.
-    if margin <= 85 || count < 4 || buffer.vertices.is_null() || !(kind == 8 && part || kind == 6 && count == 4) {
+    if margin <= 85 && tall == 0 || count < 4 || buffer.vertices.is_null() || !(kind == 8 && part || kind == 6 && count == 4) {
         return;
     }
     let menu = part && !HUD.load(Relaxed);
+    let title = menu && TITLE.load(Relaxed);
+    let axis = if tall > 0 { &Y } else { &X };
     let at = |i: usize, field| unsafe { buffer.vertices.add(i * buffer.stride as usize + field).cast::<f32>() };
     let read = |field| (0..count as usize).map(|i| unsafe { at(i, field).read_unaligned() }).collect::<Vec<_>>();
     let range = |fields: &[f32]| fields.iter().fold((f32::MAX, f32::MIN), |(from, to), v| (from.min(*v), to.max(*v)));
-    let xs: Vec<_> = read(0).iter().map(|x| x - LEFT).collect();
+    let xs: Vec<_> = read(axis.field).iter().map(|x| x - axis.origin).collect();
     let all = range(&xs);
-    let us = if menu { read(0x10) } else { vec![] };
+    let us = if menu { read(axis.field + 0x10) } else { vec![] };
     let flat = |i| menu && { let (from, to) = range(&us[i..i + 4]); to - from <= 4.0 };
     let quads = (0..count as usize - 3).step_by(4);
-    let picture = !menu || quads.clone().any(|i| !flat(i) && range(&xs[i..i + 4]).0 <= START);
+    let picture = !menu || quads.clone().any(|i| !flat(i) && range(&xs[i..i + 4]).0 <= axis.start);
     let rule = match () {
-        _ if menu && TITLE.load(Relaxed) => Rule::Title,
-        _ if picture && fills(all) => Rule::Picture,
+        _ if title && tall == 0 => Rule::Title,
+        _ if (picture || title) && fills(axis, all) => Rule::Picture,
+        // The rest of the title is tall enough already.
+        _ if title => return,
         _ if menu => Rule::Menu,
         // Only Game Settings is drawn at this depth.
         _ if kind == 6 && range(&read(8)) == (0.5, 0.5) => Rule::Settings,
         _ => return,
     };
-    let shift = if LIST.load(Relaxed) { SHIFT.load(Relaxed) } else { 0 };
-    // A unit past the edges, for rounding.
-    let screen = ((-margin - 1 - shift) as f32, (513 + margin - shift) as f32);
+    // A unit past the edges, for rounding. One more at the top and bottom, as Theater's picture has a soft border.
+    let screen = if tall > 0 {
+        ((-tall - 2) as f32, (418 + tall) as f32)
+    } else {
+        let shift = if LIST.load(Relaxed) { SHIFT.load(Relaxed) } else { 0 };
+        ((-margin - 1 - shift) as f32, (513 + margin - shift) as f32)
+    };
     for i in quads {
         let x = [0, 1, 2, 3].map(|k| xs[i + k]);
-        for (k, x) in widen(x, flat(i), all, rule, screen).into_iter().enumerate() {
-            unsafe { at(i + k, 0).write_unaligned(x + LEFT) }
+        for (k, x) in widen(axis, x, flat(i), all, rule, screen).into_iter().enumerate() {
+            unsafe { at(i + k, axis.field).write_unaligned(x + axis.origin) }
         }
     }
 }
 
-/// Where the 4:3 layout starts, in the game's coordinates.
-const LEFT: f32 = 1792.0;
-/// A unit short of 16:9's edges, for rounding.
-const START: f32 = -84.0;
-const END: f32 = 596.0;
+/// The direction in which the screen is bigger than 16:9. The code calls it x, whichever it is.
+struct Axis {
+    /// Where a vertex has it. The place in the texture is 16 bytes further.
+    field: usize,
+    /// Where the 4:3 layout starts, in the game's coordinates.
+    origin: f32,
+    /// 16:9's edges in that layout, a unit short sideways for rounding.
+    start: f32,
+    end: f32,
+    /// 16:9's far edge, exactly.
+    edge: f32,
+    /// Where Game Settings starts and ends, and how much finer it's measured: 960 by 540, not 683 by 416.
+    settings: (f32, f32),
+    finer: f32,
+}
+const X: Axis = Axis { field: 0, origin: 1792.0, start: -84.0, end: 596.0, edge: 597.0, settings: (256.0, 1216.0), finer: 1.40625 };
+const Y: Axis = Axis { field: 4, origin: 1840.0, start: 0.0, end: 416.0, edge: 416.0, settings: (208.0, 748.0), finer: 540.0 / 416.0 };
 
 #[derive(Clone, Copy)]
 enum Rule {
@@ -282,39 +301,45 @@ enum Rule {
 
 /// If something ends just past both sides of the 16:9 screen, like fades, dimmed screens and backgrounds.
 /// Not further, as this sees the scene's models too, and what is wider already.
-fn fills((left, right): (f32, f32)) -> bool {
-    (START - 36.0..=START).contains(&left) && (END..=END + 36.0).contains(&right)
+fn fills(axis: &Axis, (left, right): (f32, f32)) -> bool {
+    (axis.start - 36.0..=axis.start).contains(&left) && (axis.end..=axis.end + 36.0).contains(&right)
 }
 
 /// Moves a quad's corners. `all` is how far everything drawn with it reaches and `screen` how far the screen does.
 /// `flat` is a quad of one colour or a gradient, which can be any width.
-fn widen(x: [f32; 4], flat: bool, all: (f32, f32), rule: Rule, screen: (f32, f32)) -> [f32; 4] {
-    // How much wider than 16:9 the screen is on each side.
-    let more = screen.1 - 1.0 - 597.0;
-    // Game Settings is 960 wide from 256 on, and 540 high instead of 384.
-    let side = (more + 1.0) * (540.0 / 384.0);
+fn widen(axis: &Axis, x: [f32; 4], flat: bool, all: (f32, f32), rule: Rule, screen: (f32, f32)) -> [f32; 4] {
+    let Axis { start, end, edge, settings, finer, .. } = *axis;
     match rule {
-        Rule::Settings => match (all.0 - 256.0, all.1 - 1216.0) {
-            // The background and the lines, then what continues the lines, then the title and the drawing.
-            (-2.0..=2.0, -2.0..=2.0) => x.map(|x| if x < 736.0 { x - side } else { x + side }),
-            (958.0.., _) => x.map(|x| x + side),
-            (-30.0..=2.0, _) => x.map(|x| x - side),
-            _ => x,
-        },
+        Rule::Settings => {
+            let side = (screen.1 - edge) * finer;
+            match (all.0 - settings.0, all.1 - settings.1) {
+                // The background and the lines, then what continues the lines, then the title and the drawing.
+                (-2.0..=2.0, -2.0..=2.0) => x.map(|x| if x < (settings.0 + settings.1) / 2.0 { x - side } else { x + side }),
+                (958.0.., _) => x.map(|x| x + side),
+                (-30.0..=2.0, _) => x.map(|x| x - side),
+                _ => x,
+            }
+        }
         Rule::Picture => x.map(|x| screen.0 + (x - all.0) * (screen.1 - screen.0) / (all.1 - all.0)),
         // The logo and entries go left and the picture goes right, as far from the edges as they were.
-        Rule::Title if !flat => x.map(|x| x + more * (all.0 + all.1 - 512.0).signum()),
-        Rule::Title => x.map(|x| match x + more * ((x - 256.0) / 64.0).clamp(-1.0, 1.0) {
-            to if x <= START => to.min(screen.0),
-            to if x >= END => to.max(screen.1),
-            to => to,
-        }),
+        Rule::Title => {
+            // How much wider than 16:9 the screen is on each side.
+            let more = screen.1 - 1.0 - edge;
+            if !flat {
+                return x.map(|x| x + more * (all.0 + all.1 - 512.0).signum());
+            }
+            x.map(|x| match x + more * ((x - 256.0) / 64.0).clamp(-1.0, 1.0) {
+                to if x <= start => to.min(screen.0),
+                to if x >= end => to.max(screen.1),
+                to => to,
+            })
+        }
         // shortcut: other pictures stay as they are, so they don't get distorted. Add a rule if one leaves a gap.
-        Rule::Menu if !flat || all.1 <= START || all.0 >= END => x,
+        Rule::Menu if !flat || all.1 <= start || all.0 >= end => x,
         // Only the outermost: where something drawn with it goes further, that continues it.
         Rule::Menu => x.map(|x| match x {
-            _ if x <= START.min(all.0 + 20.0) && all.0 > screen.0 => screen.0,
-            _ if x >= END.max(all.1 - 20.0) && all.1 < screen.1 => screen.1,
+            _ if x <= start.min(all.0 + 20.0) && all.0 > screen.0 => screen.0,
+            _ if x >= end.max(all.1 - 20.0) && all.1 < screen.1 => screen.1,
             _ => x,
         }),
     }
@@ -325,7 +350,7 @@ const SPRITE: &str = "899190010000 |e8???????? 80bbf101000000";
 /// Code to replace with a call: its bytes with `|` before the first one to replace, how often the game
 /// has it, how many bytes to replace, and the call. The names in brackets are the game's own classes.
 const HOOKS: [(&str, usize, usize, extern "C" fn()); 29] = [
-    // The black bars beside 16:9.
+    // The black bars around 16:9.
     ("f30f594120 488bc3 f30f594924 |f30f1103 f30f114b04", 1, 9, picture),
     // Portraits, HP, MP and Drive gauges, the reaction command and other single HUD pictures (Sprite).
     ("|8b83dc010000 488d4b20 0383c8010000", 1, 6, sprite),
@@ -372,7 +397,7 @@ const HOOKS: [(&str, usize, usize, extern "C" fn()); 29] = [
     // Before and after each texture of a picture, in menus and on the HUD.
     ("|8b8b8c010000 448b8390010000 03ce", 1, 6, part),
     ("|41ffcc 4881c790000000 4585e4", 1, 10, part_end),
-    // Everything drawn from memory. This widens fades, menu backgrounds, the title and Game Settings.
+    // Everything drawn from memory. This stretches fades, menu backgrounds, the title and Game Settings.
     ("|486bc858 4803f1 85ed 0f8e", 1, 7, quads),
     // Full screen menus. This spots the title, the shop and synthesis.
     ("899590010000 |e8???????? ffc6 4981c6a0010000", 1, 5, layout),
@@ -457,6 +482,11 @@ fn margin(width: f32, height: f32) -> i32 {
     (192.0 * (width / height).max(16.0 / 9.0) - 256.0) as i32
 }
 
+/// How far a taller screen reaches past the top and bottom of 16:9. 0 up to there.
+fn tall(width: f32, height: f32) -> i32 {
+    (208.0 * (height / width * 16.0 / 9.0 - 1.0)).max(0.0) as i32
+}
+
 static GAME: OnceLock<Game> = OnceLock::new();
 
 #[cfg(windows)]
@@ -493,15 +523,20 @@ unsafe extern "C" fn OnFrame() {
         if width <= 0.0 || height <= 0.0 {
             return;
         }
-        let margin = margin(width, height);
+        let (margin, tall) = (margin(width, height), tall(width, height));
         MARGIN.store(margin, Relaxed);
+        TALL.store(tall, Relaxed);
         let shift = if SHOP.swap(false, Relaxed) { 85 - margin } else { 0 };
         SHIFT.store(shift, Relaxed);
         SHIFT_PART.store((shift as f32 / 512.0).to_bits(), Relaxed);
-        // Left and right are the lowest bits. ReFined makes the same exception for this one room, in
-        // The World That Never Was.
-        let room = (game.area as *const [u8; 2]).read();
-        let sides = if margin > 85 && room != [0x12, 0x17] { 0x3c } else { 0x3f };
+        // The lowest bits are left and right, then top and bottom. ReFined makes the same exception for this
+        // one room, in The World That Never Was.
+        let sides = match (game.area as *const [u8; 2]).read() {
+            [0x12, 0x17] => 0x3f,
+            _ if margin > 85 => 0x3c,
+            _ if tall > 0 => 0x33,
+            _ => 0x3f,
+        };
         for at in game.sides.map(|s| s as *mut u8) {
             if *at != sides {
                 *at = sides;
@@ -521,12 +556,14 @@ mod tests {
         assert_eq!(margin(2560.0, 1080.0), 199);
         assert_eq!(margin(3440.0, 1440.0), 202);
         assert_eq!(margin(5120.0, 1440.0), 426);
+        assert_eq!([tall(3440.0, 1440.0), tall(1920.0, 1080.0), tall(1280.0, 720.0)], [0; 3]);
+        assert_eq!([tall(1920.0, 1200.0), tall(1280.0, 800.0), tall(1600.0, 1200.0)], [23, 23, 69]);
     }
 
     #[test]
     fn widens_backgrounds() {
         let quad = |left: f32, right: f32| [left, right, left, right];
-        let alone = |left, right, flat, rule| widen(quad(left, right), flat, (left, right), rule, (-203.0, 715.0));
+        let alone = |left, right, flat, rule| widen(&X, quad(left, right), flat, (left, right), rule, (-203.0, 715.0));
         // The dimmed screen, half of the journal and a pane that ends on screen.
         assert_eq!(alone(-93.0, 604.0, true, Rule::Menu), quad(-203.0, 715.0));
         assert_eq!(alone(256.0, 641.0, true, Rule::Menu), quad(256.0, 715.0));
@@ -534,14 +571,14 @@ mod tests {
         // Already past the edge, off screen, and a pane on Load that another one continues.
         assert_eq!(alone(-412.0, 51.0, true, Rule::Menu), quad(-412.0, 51.0));
         assert_eq!(alone(-300.0, -100.0, true, Rule::Menu), quad(-300.0, -100.0));
-        assert_eq!(widen(quad(-93.0, 612.0), true, (-93.0, 1155.0), Rule::Menu, (-203.0, 715.0)), quad(-203.0, 612.0));
+        assert_eq!(widen(&X, quad(-93.0, 612.0), true, (-93.0, 1155.0), Rule::Menu, (-203.0, 715.0)), quad(-203.0, 612.0));
         // Two panes next to each other in the world map's menu.
-        assert_eq!(widen(quad(-101.0, 301.0), true, (-181.0, 301.0), Rule::Menu, (-203.0, 715.0)), quad(-101.0, 301.0));
-        assert_eq!(widen(quad(-181.0, -101.0), true, (-181.0, 301.0), Rule::Menu, (-203.0, 715.0)), quad(-203.0, -101.0));
+        assert_eq!(widen(&X, quad(-101.0, 301.0), true, (-181.0, 301.0), Rule::Menu, (-203.0, 715.0)), quad(-101.0, 301.0));
+        assert_eq!(widen(&X, quad(-181.0, -101.0), true, (-181.0, 301.0), Rule::Menu, (-203.0, 715.0)), quad(-203.0, -101.0));
         // Pictures only stretch if they fill the screen.
         assert_eq!(alone(561.0, 608.0, false, Rule::Menu), quad(561.0, 608.0));
-        assert!(fills((-88.0, 600.0)) && fills((-86.0, 598.0)));
-        assert!(!fills((0.0, 512.0)) && !fills((-203.0, 715.0)) && !fills((-70.0, 598.0)));
+        assert!(fills(&X, (-88.0, 600.0)) && fills(&X, (-86.0, 598.0)));
+        assert!(!fills(&X, (0.0, 512.0)) && !fills(&X, (-203.0, 715.0)) && !fills(&X, (-70.0, 598.0)));
         assert_eq!(alone(-88.0, 600.0, false, Rule::Picture), quad(-203.0, 715.0));
         // The title's logo, its picture and the line of an entry.
         assert_eq!(alone(-77.0, 298.0, false, Rule::Title), quad(-194.0, 181.0));
@@ -549,12 +586,30 @@ mod tests {
         assert_eq!(alone(-47.0, 522.0, true, Rule::Title), quad(-164.0, 639.0));
         assert_eq!(alone(-85.0, 256.0, true, Rule::Title), quad(-203.0, 256.0));
         // The shop's dimmed screen, which gets drawn 117 to the left.
-        assert_eq!(widen(quad(-93.0, 604.0), true, (-93.0, 604.0), Rule::Menu, (-86.0, 832.0)), quad(-93.0, 832.0));
+        assert_eq!(widen(&X, quad(-93.0, 604.0), true, (-93.0, 604.0), Rule::Menu, (-86.0, 832.0)), quad(-93.0, 832.0));
         // Game Settings' background, title and a button.
-        let settings = |left, right| widen(quad(left, right), false, (left, right), Rule::Settings, (-203.0, 715.0));
+        let settings = |left, right| widen(&X, quad(left, right), false, (left, right), Rule::Settings, (-203.0, 715.0));
         assert_eq!(settings(256.0, 1216.0), quad(256.0 - 165.9375, 1216.0 + 165.9375));
         assert_eq!(settings(255.0, 648.0), quad(255.0 - 165.9375, 648.0 - 165.9375));
         assert_eq!(settings(302.0, 508.0), quad(302.0, 508.0));
+    }
+
+    #[test]
+    fn heightens_backgrounds() {
+        let quad = |top: f32, bottom: f32| [top, top, bottom, bottom];
+        let y = |top, bottom, flat, all, rule| widen(&Y, quad(top, bottom), flat, all, rule, (-24.0, 440.0));
+        // A fade, then a menu's dimmed screen, its panels, and the lines on them, which reach far enough.
+        assert!(fills(&Y, (-1.0, 417.0)) && fills(&Y, (-16.0, 436.0)) && !fills(&Y, (0.0, 1200.0)));
+        assert_eq!(y(-1.0, 417.0, false, (-1.0, 417.0), Rule::Picture), quad(-24.0, 440.0));
+        assert_eq!(y(-16.0, 432.0, true, (-16.0, 432.0), Rule::Menu), quad(-24.0, 440.0));
+        assert_eq!(y(-4.0, 55.0, true, (-4.0, 70.0), Rule::Menu), quad(-24.0, 55.0));
+        assert_eq!(y(338.0, 420.0, true, (323.0, 420.0), Rule::Menu), quad(338.0, 440.0));
+        assert_eq!(y(397.0, 461.0, false, (-51.0, 461.0), Rule::Menu), quad(397.0, 461.0));
+        // Text, and Game Settings' background and a button.
+        assert_eq!(y(387.0, 404.0, false, (387.0, 404.0), Rule::Menu), quad(387.0, 404.0));
+        let side = 24.0 * 540.0 / 416.0;
+        assert_eq!(y(208.0, 748.0, false, (208.0, 748.0), Rule::Settings), quad(208.0 - side, 748.0 + side));
+        assert_eq!(y(331.0, 361.0, false, (331.0, 361.0), Rule::Settings), quad(331.0, 361.0));
     }
 
     /// KEYHOLE_GAME=<game folder> cargo test -- --ignored

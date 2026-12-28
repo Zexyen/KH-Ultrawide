@@ -1,19 +1,20 @@
 # KH2 Ultrawide
 
-Ultrawide support for Kingdom Hearts II Final Mix (PC, Steam), as a mod for
-[Keyhole](https://github.com/Zexyen/Keyhole). It's meant for any screen wider than 16:9, and 16:9 looks the same
+Ultrawide and 16:10 support for Kingdom Hearts II Final Mix (PC, Steam), as a mod for
+[Keyhole](https://github.com/Zexyen/Keyhole). It's meant for any screen that isn't 16:9, and 16:9 looks the same
 as without it.
 
-The game already draws the scene as wide as the window but covers the sides with bars. This mod:
+The game already draws the scene as big as the window but covers everything outside 16:9 with bars. This mod:
 
-- removes the bars and keeps models at the sides from disappearing
-- moves the HUD, the title and the shop to the edges of the screen
+- removes the bars and keeps models outside the 16:9 view from disappearing
 - makes fades, dimmed screens and the backgrounds of menus fill the screen
+- moves the HUD, the title and the shop to the edges of ultrawide screens
 
-Menus other than the title and the shop stay in the middle. Pre-rendered films stay 16:9, as they would be
-distorted.
+Other menus stay in the middle. On screens taller than 16:9 the HUD and menus stay where they were too, so there's
+a bit of extra room above and below them. Pre-rendered films stay 16:9, as they would be distorted.
 
-It was tried at 3440x1440 and 5120x1440 on Linux. Windows, Gummi missions and the game over screen are untested.
+It was tried on Linux at 2:1, 21:9, 32:9, 16:10 and 4:3. Windows, a real Steam Deck, Gummi missions and the game
+over screen are untested.
 
 ## Install
 
@@ -39,7 +40,7 @@ If the mod doesn't recognise the game's code it changes nothing and says why in 
 pictures of the title, menus, shop, save point, world map and fades, and reports any that don't fill the screen:
 
     ./play.py <game folder> --mod .                             this folder's build at 3440x1440, all three runs
-    ./play.py <game folder> --mod . --size 5120x1440 garden     one run at another size
+    ./play.py <game folder> --mod . --size 1920x1200 garden     one run at another size
     ./play.py <game folder>                                     only the mods you have installed
 
 The runs are `title`, `garden` and `world`. The last two need the randomizer's Garden of Assemblage mod. The

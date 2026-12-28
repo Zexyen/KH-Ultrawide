@@ -1,6 +1,6 @@
 title: Ultrawide
 originalAuthor: Zexyen
-description: Fills screens wider than 16:9, with the HUD at the edges.
+description: Fills ultrawide and 16:10 screens, with the HUD at the edges on ultrawide.
 game: kh2
 assets:
 - name: dll/ultrawide.dll

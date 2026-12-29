@@ -22,6 +22,11 @@ In Keyhole's mod manager, install `Zexyen/KH2-Ultrawide`, turn it on and restart
 
 By hand, copy `mod.yml` and `ultrawide.dll` into `mods/ultrawide/` in the game folder.
 
+Then set Game Settings > Display > Screen Mode to Borderless Fullscreen, which always uses the size of your screen.
+Fullscreen only fills it if you pick your screen's own resolution, and Windowed only offers 16:9 sizes. Steam Cloud
+shares this setting between your computers, so a resolution picked on one can be wrong on another. If Game Settings
+still has bars right after you change it, close it and open it again.
+
 [ReFined](https://codeberg.org/KH-ReFined/KH2-MAIN) has its own ultrawide support that changes the same code, so
 use one or the other. The mod uses the same plugin functions as OpenKH's Panacea, but it hasn't been tried there.
 

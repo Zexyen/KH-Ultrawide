@@ -34,6 +34,11 @@ class Game:
         game = HOME / "game"
         game.mkdir(parents=True)
         subprocess.run(["cp", "-a", "--reflink=auto", data, HOME / "prefix"], check=True)
+        # Borderless Fullscreen, as the other modes use the resolution you picked instead of --size.
+        for config in (HOME / "prefix/pfx/drive_c/users/steamuser/Documents/My Games").glob("*/Steam/*/config1525.dat"):
+            with open(config, "r+b") as f:
+                f.seek(0x18)
+                f.write(b"\x01")
         # What the game, Keyhole or a script may write to is copied.
         for f in ["Image", "STEAM", "dependencies", EXE, "steam_api64.dll", "steam_appid.txt", "LuaBackend.dll"]:
             (game / f).symlink_to(folder / f)

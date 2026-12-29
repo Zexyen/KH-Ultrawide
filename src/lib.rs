@@ -1,11 +1,17 @@
-//! Ultrawide and 16:10 support for Kingdom Hearts II, as a plugin for Keyhole or Panacea.
+//! Ultrawide and 16:10 support for Kingdom Hearts and Kingdom Hearts II, as a plugin for Keyhole or Panacea.
+//!
+//! What only the first game needs is in `kh1`, the rest here is for the second one or both. They have the same
+//! engine but not much else in common.
 //!
 //! The game already draws the scene as big as the window, then paints bars over everything outside
 //! 16:9. This removes the bars, stops the game from skipping models outside the 16:9 view and stretches
 //! fades and the backgrounds of menus. On wider screens the HUD, the title and the shop move to the edges.
 //! It finds the code by its bytes, so other releases should work too if that code didn't change.
 #![cfg(any(windows, test))]
+mod kh1;
+
 use std::arch::naked_asm;
+use std::ops::Range;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering::Relaxed};
 
@@ -116,12 +122,15 @@ left!(eax_left, "eax", "[rax + 1]");
 left!(edx_left, "edx", "[rdx + 1]");
 
 /// The black bars around the game. They fill what this size leaves of the window, and it was just cut to
-/// 16:9, so take the full one. Setting the view's scale instead would stretch the HUD, which uses it too.
+/// 16:9, so take the full one. KH1's films keep them,
+/// as the scene is still there behind them. Setting the view's scale instead would stretch the HUD, which uses it too.
 #[unsafe(naked)]
 extern "C" fn picture() {
     naked_asm!(
-        "movss xmm0, [rbx]", "mulss xmm0, [rcx + 0x20]", "movss [rbx], xmm0",
-        "movss xmm1, [rbx + 4]", "mulss xmm1, [rcx + 0x24]", "movss [rbx + 4], xmm1", "ret"
+        "cmp byte ptr [rip + {f}], 0", "jne 2f",
+        "movss xmm0, [rbx]", "mulss xmm0, [rcx + 0x20]", "movss xmm1, [rbx + 4]", "mulss xmm1, [rcx + 0x24]",
+        "2: movss [rbx], xmm0", "movss [rbx + 4], xmm1", "ret",
+        f = sym kh1::FILM
     )
 }
 
@@ -305,21 +314,23 @@ fn fills(axis: &Axis, (left, right): (f32, f32)) -> bool {
     (axis.start - 36.0..=axis.start).contains(&left) && (axis.end..=axis.end + 36.0).contains(&right)
 }
 
+/// The same for Game Settings, which starts and ends at `settings`. The screen is `side` bigger on both sides.
+fn widen_settings(x: [f32; 4], all: (f32, f32), settings: (f32, f32), side: f32) -> [f32; 4] {
+    match (all.0 - settings.0, all.1 - settings.1) {
+        // The background and the lines, then what continues the lines, then the title and the drawing.
+        (-2.0..=2.0, -2.0..=2.0) => x.map(|x| if x < (settings.0 + settings.1) / 2.0 { x - side } else { x + side }),
+        (958.0.., _) => x.map(|x| x + side),
+        (-30.0..=2.0, _) => x.map(|x| x - side),
+        _ => x,
+    }
+}
+
 /// Moves a quad's corners. `all` is how far everything drawn with it reaches and `screen` how far the screen does.
 /// `flat` is a quad of one colour or a gradient, which can be any width.
 fn widen(axis: &Axis, x: [f32; 4], flat: bool, all: (f32, f32), rule: Rule, screen: (f32, f32)) -> [f32; 4] {
     let Axis { start, end, edge, settings, finer, .. } = *axis;
     match rule {
-        Rule::Settings => {
-            let side = (screen.1 - edge) * finer;
-            match (all.0 - settings.0, all.1 - settings.1) {
-                // The background and the lines, then what continues the lines, then the title and the drawing.
-                (-2.0..=2.0, -2.0..=2.0) => x.map(|x| if x < (settings.0 + settings.1) / 2.0 { x - side } else { x + side }),
-                (958.0.., _) => x.map(|x| x + side),
-                (-30.0..=2.0, _) => x.map(|x| x - side),
-                _ => x,
-            }
-        }
+        Rule::Settings => widen_settings(x, all, settings, (screen.1 - edge) * finer),
         Rule::Picture => x.map(|x| screen.0 + (x - all.0) * (screen.1 - screen.0) / (all.1 - all.0)),
         // The logo and entries go left and the picture goes right, as far from the edges as they were.
         Rule::Title => {
@@ -349,7 +360,8 @@ const SPRITE: &str = "899190010000 |e8???????? 80bbf101000000";
 
 /// Code to replace with a call: its bytes with `|` before the first one to replace, how often the game
 /// has it, how many bytes to replace, and the call. The names in brackets are the game's own classes.
-const HOOKS: [(&str, usize, usize, extern "C" fn()); 29] = [
+type Hook = (&'static str, usize, usize, extern "C" fn());
+const HOOKS: [Hook; 29] = [
     // The black bars around 16:9.
     ("f30f594120 488bc3 f30f594924 |f30f1103 f30f114b04", 1, 9, picture),
     // Portraits, HP, MP and Drive gauges, the reaction command and other single HUD pictures (Sprite).
@@ -406,15 +418,23 @@ const HOOKS: [(&str, usize, usize, extern "C" fn()); 29] = [
     ("|488d542430 488d4c2420 e8???????? 488b5c2450 48897720", 1, 10, list_end),
 ];
 
-/// What changes while the game runs, as offsets into its memory.
+/// What the game measures its screen in, and where it keeps what changes while it runs.
 #[derive(Clone, Copy)]
 struct Game {
     /// The window's width and height, as floats.
     view: usize,
-    /// World and room.
-    area: usize,
-    /// The sides of the view a model can be skipped for being outside of, one bit each.
-    sides: [usize; 2],
+    /// Half the width and height of a 16:9 screen in the units of its 2D layout, 512 of which are 4:3.
+    half: (f32, f32),
+    own: Own,
+}
+
+/// What only one of the games has.
+#[derive(Clone, Copy)]
+enum Own {
+    /// How far the screen reaches past the layout on the left, below 0, and on the right.
+    Kh1 { reach: usize },
+    /// World and room, and the sides of the view a model can be skipped for being outside of, one bit each.
+    Kh2 { area: usize, sides: [usize; 2] },
 }
 
 fn int(image: &[u8], at: usize) -> usize {
@@ -436,35 +456,42 @@ fn find(code: &[u8], pattern: &str, count: usize) -> Result<Vec<usize>, String> 
     if found.len() == count { Ok(found) } else { Err(format!("{pattern} found {} times, not {count}", found.len())) }
 }
 
-/// Changes the game's code in memory. Nothing is changed unless all of it is found.
-fn patch(image: &mut [u8], base: usize) -> Result<Game, String> {
+/// Where the code is. It's the first section.
+fn code(image: &[u8]) -> Range<usize> {
     let pe = int(image, 0x3c);
-    // The code is the first section. The rest of its last page is empty, which leaves room for jumps
-    // to this DLL, too far away for the short calls that fit in the game's code.
     let section = pe + 24 + (int(image, pe + 20) & 0xffff);
-    let (start, size) = (int(image, section + 12), int(image, section + 8));
-    let jumps = (start + size).next_multiple_of(16);
-    let room = jumps..jumps + HOOKS.len() * 16;
-    if room.end > (start + size).next_multiple_of(4096) || image.get(room).is_none_or(|r| r.iter().any(|b| *b != 0)) {
-        return Err("no room after the game's code".into());
-    }
-    let one = |pattern| Ok::<_, String>(start + find(&image[start..start + size], pattern, 1)?[0]);
-    let getter = follow(image, one("e8|???????? f30f1015???????? 488bc8 f30f1025???????? f30f5d5028")?);
+    let start = int(image, section + 12);
+    start..start + int(image, section + 8)
+}
+
+/// Where the only match of `pattern` is.
+fn one(image: &[u8], pattern: &str) -> Result<usize, String> {
+    let code = code(image);
+    Ok(code.start + find(&image[code], pattern, 1)?[0])
+}
+
+/// Where the game keeps the window's width and height.
+fn view(image: &[u8]) -> Result<usize, String> {
+    let getter = follow(image, one(image, "e8|???????? f30f1015???????? 488bc8 f30f1025???????? f30f5d5028")?);
     if image.get(getter + 0x32..getter + 0x35) != Some(&[0x48, 0x8d, 0x05]) {
         return Err("the view is not where it should be".into());
     }
-    let game = Game {
-        view: follow(image, getter + 0x35) + 0x10,
-        area: follow(image, one("48895c2410 56 440fb611 4c8bc1 448815|????????")?),
-        sides: [one("418d76|3f 458d6601")?, one("8d75|3f 448d6501")?],
-    };
-    if game.view.max(game.area) + 24 > image.len() {
-        return Err("the game's data is not where it should be".into());
+    Ok(follow(image, getter + 0x35) + 0x10)
+}
+
+/// Replaces the code of all `hooks` with calls. Nothing is changed unless all of it is found.
+fn patch(image: &mut [u8], hooks: &[Hook]) -> Result<(), String> {
+    let Range { start, end } = code(image);
+    // The rest of the code's last page is empty, which leaves room for jumps to this DLL, too far away for
+    // the short calls that fit in the game's code.
+    let jumps = end.next_multiple_of(16);
+    let room = jumps..jumps + hooks.len() * 16;
+    if room.end > end.next_multiple_of(4096) || image.get(room).is_none_or(|r| r.iter().any(|b| *b != 0)) {
+        return Err("no room after the game's code".into());
     }
     let sites: Vec<_> =
-        HOOKS.iter().map(|(p, count, ..)| find(&image[start..start + size], p, *count)).collect::<Result<_, _>>()?;
-    DRAW.store(base + follow(image, one(SPRITE)? + 1), Relaxed);
-    for (i, (sites, (_, _, len, call))) in sites.iter().zip(HOOKS).enumerate() {
+        hooks.iter().map(|(p, count, ..)| find(&image[start..end], p, *count)).collect::<Result<_, _>>()?;
+    for (i, (sites, &(_, _, len, call))) in sites.iter().zip(hooks).enumerate() {
         let jump = jumps + i * 16;
         image[jump..jump + 6].copy_from_slice(&[0xff, 0x25, 0, 0, 0, 0]);
         image[jump + 6..jump + 14].copy_from_slice(&(call as usize as u64).to_le_bytes());
@@ -474,19 +501,44 @@ fn patch(image: &mut [u8], base: usize) -> Result<Game, String> {
             image[at + 1..at + 5].copy_from_slice(&((jump - at - 5) as u32).to_le_bytes());
         }
     }
-    Ok(Game { view: base + game.view, area: base + game.area, sides: game.sides.map(|s| base + s) })
+    Ok(())
+}
+
+fn patch_kh2(image: &mut [u8], base: usize) -> Result<Game, String> {
+    let game = Game {
+        view: base + view(image)?,
+        half: (1024.0 / 3.0, 208.0),
+        own: Own::Kh2 {
+            area: base + follow(image, one(image, "48895c2410 56 440fb611 4c8bc1 448815|????????")?),
+            sides: [base + one(image, "418d76|3f 458d6601")?, base + one(image, "8d75|3f 448d6501")?],
+        },
+    };
+    DRAW.store(base + follow(image, one(image, SPRITE)? + 1), Relaxed);
+    patch(image, &HOOKS)?;
+    Ok(game)
+}
+
+fn patch_kh1(image: &mut [u8], base: usize) -> Result<Game, String> {
+    let game = Game {
+        view: base + view(image)?,
+        half: (976.0 / 3.0, 192.0),
+        own: Own::Kh1 { reach: base + follow(image, one(image, "8905???????? f7d8 8905|???????? 4883c458 c3")?) },
+    };
+    patch(image, &kh1::HOOKS)?;
+    Ok(game)
 }
 
 /// The margin beside the 4:3 layout. Up to 16:9 it stays as the game has it.
-fn margin(width: f32, height: f32) -> i32 {
-    (192.0 * (width / height).max(16.0 / 9.0) - 256.0) as i32
+fn margin(width: f32, height: f32, half: f32) -> f32 {
+    half * (width / height * 9.0 / 16.0).max(1.0) - 256.0
 }
 
 /// How far a taller screen reaches past the top and bottom of 16:9. 0 up to there.
-fn tall(width: f32, height: f32) -> i32 {
-    (208.0 * (height / width * 16.0 / 9.0 - 1.0)).max(0.0) as i32
+fn tall(width: f32, height: f32, half: f32) -> i32 {
+    (half * (height / width * 16.0 / 9.0 - 1.0)).max(0.0) as i32
 }
 
+const KH1: &str = "KINGDOM HEARTS FINAL MIX.exe";
 static GAME: OnceLock<Game> = OnceLock::new();
 
 #[cfg(windows)]
@@ -501,7 +553,9 @@ unsafe extern "C" fn OnInit(_mod: *const u16) {
     let patched = unsafe {
         let base = GetModuleHandleA(std::ptr::null());
         let int = |o: usize| base.add(o).cast::<u32>().read_unaligned() as usize;
-        patch(std::slice::from_raw_parts_mut(base, int(int(0x3c) + 80)), base as usize)
+        let image = std::slice::from_raw_parts_mut(base, int(int(0x3c) + 80));
+        let kh1 = std::env::current_exe().is_ok_and(|exe| exe.ends_with(KH1));
+        if kh1 { patch_kh1(image, base as usize) } else { patch_kh2(image, base as usize) }
     };
     match patched {
         Ok(game) => _ = GAME.set(game),
@@ -523,23 +577,28 @@ unsafe extern "C" fn OnFrame() {
         if width <= 0.0 || height <= 0.0 {
             return;
         }
-        let (margin, tall) = (margin(width, height), tall(width, height));
+        let (exact, tall) = (margin(width, height, game.half.0), tall(width, height, game.half.1));
+        let margin = exact as i32;
         MARGIN.store(margin, Relaxed);
         TALL.store(tall, Relaxed);
+        let (area, sides) = match game.own {
+            Own::Kh1 { reach } => return kh1::frame(reach as *mut [i32; 2], exact),
+            Own::Kh2 { area, sides } => (area, sides),
+        };
         let shift = if SHOP.swap(false, Relaxed) { 85 - margin } else { 0 };
         SHIFT.store(shift, Relaxed);
         SHIFT_PART.store((shift as f32 / 512.0).to_bits(), Relaxed);
         // The lowest bits are left and right, then top and bottom. ReFined makes the same exception for this
         // one room, in The World That Never Was.
-        let sides = match (game.area as *const [u8; 2]).read() {
+        let mask = match (area as *const [u8; 2]).read() {
             [0x12, 0x17] => 0x3f,
             _ if margin > 85 => 0x3c,
             _ if tall > 0 => 0x33,
             _ => 0x3f,
         };
-        for at in game.sides.map(|s| s as *mut u8) {
-            if *at != sides {
-                *at = sides;
+        for at in sides.map(|s| s as *mut u8) {
+            if *at != mask {
+                *at = mask;
             }
         }
     }
@@ -551,11 +610,12 @@ mod tests {
 
     #[test]
     fn reaches_the_edges() {
-        assert_eq!(margin(1920.0, 1080.0), 85);
-        assert_eq!(margin(1280.0, 800.0), 85);
-        assert_eq!(margin(2560.0, 1080.0), 199);
-        assert_eq!(margin(3440.0, 1440.0), 202);
-        assert_eq!(margin(5120.0, 1440.0), 426);
+        let kh2 = |w, h| margin(w, h, 1024.0 / 3.0) as i32;
+        assert_eq!([kh2(1920.0, 1080.0), kh2(1280.0, 800.0)], [85; 2]);
+        assert_eq!([kh2(2560.0, 1080.0), kh2(3440.0, 1440.0), kh2(5120.0, 1440.0)], [199, 202, 426]);
+        let kh1 = |w, h| (margin(w, h, 976.0 / 3.0) + 0.999) as i32;
+        assert_eq!([kh1(1920.0, 1080.0), kh1(1280.0, 800.0), kh1(3440.0, 1440.0)], [70, 70, 182]);
+        let tall = |w, h| tall(w, h, 208.0);
         assert_eq!([tall(3440.0, 1440.0), tall(1920.0, 1080.0), tall(1280.0, 720.0)], [0; 3]);
         assert_eq!([tall(1920.0, 1200.0), tall(1280.0, 800.0), tall(1600.0, 1200.0)], [23, 23, 69]);
     }
@@ -615,24 +675,28 @@ mod tests {
     /// KEYHOLE_GAME=<game folder> cargo test -- --ignored
     #[test]
     #[ignore]
-    fn finds_everything_in_the_game() {
-        let game = std::path::PathBuf::from(std::env::var_os("KEYHOLE_GAME").expect("set KEYHOLE_GAME"));
-        let file = std::fs::read(game.join("KINGDOM HEARTS II FINAL MIX.exe")).unwrap();
-        let pe = int(&file, 0x3c);
-        let mut image = vec![0; int(&file, pe + 80)];
-        image[..0x400].copy_from_slice(&file[..0x400]);
-        for s in (0..int(&file, pe + 4) >> 16).map(|i| pe + 24 + (int(&file, pe + 20) & 0xffff) + i * 40) {
-            let (to, from, len) = (int(&file, s + 12), int(&file, s + 20), int(&file, s + 16));
-            image[to..to + len].copy_from_slice(&file[from..from + len]);
-        }
-        let before = image.clone();
-        let found = patch(&mut image, 0).unwrap();
-        assert_eq!(found.sides.map(|s| image[s]), [0x3f; 2]);
-        let changed = image.iter().zip(&before).filter(|(a, b)| a != b).count();
-        assert!(changed > 100 && changed < 800, "{changed} bytes changed");
-        assert!(patch(&mut image, 0).is_err(), "patched twice");
-        if let Some(out) = std::env::var_os("ULTRAWIDE_DUMP") {
-            std::fs::write(out, &image).unwrap();
+    fn finds_everything_in_the_games() {
+        let folder = std::path::PathBuf::from(std::env::var_os("KEYHOLE_GAME").expect("set KEYHOLE_GAME"));
+        for (exe, patch) in [(KH1, patch_kh1 as fn(&mut [u8], usize) -> _), ("KINGDOM HEARTS II FINAL MIX.exe", patch_kh2)] {
+            let file = std::fs::read(folder.join(exe)).unwrap();
+            let pe = int(&file, 0x3c);
+            let mut image = vec![0; int(&file, pe + 80)];
+            image[..0x400].copy_from_slice(&file[..0x400]);
+            for s in (0..int(&file, pe + 4) >> 16).map(|i| pe + 24 + (int(&file, pe + 20) & 0xffff) + i * 40) {
+                let (to, from, len) = (int(&file, s + 12), int(&file, s + 20), int(&file, s + 16));
+                image[to..to + len].copy_from_slice(&file[from..from + len]);
+            }
+            let before = image.clone();
+            let found: Game = patch(&mut image, 0).unwrap();
+            if let Own::Kh2 { sides, .. } = found.own {
+                assert_eq!(sides.map(|s| image[s]), [0x3f; 2]);
+            }
+            let changed = image.iter().zip(&before).filter(|(a, b)| a != b).count();
+            assert!(changed > 50 && changed < 800, "{changed} bytes changed in {exe}");
+            assert!(patch(&mut image, 0).is_err(), "patched twice");
+            if let Some(out) = std::env::var_os("ULTRAWIDE_DUMP") {
+                std::fs::write(std::path::Path::new(&out).join(exe), &image).unwrap();
+            }
         }
     }
 }

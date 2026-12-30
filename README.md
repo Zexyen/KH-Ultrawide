@@ -1,6 +1,6 @@
 # KH Ultrawide
 
-Ultrawide and 16:10 support for Kingdom Hearts Final Mix, Kingdom Hearts II Final Mix and Birth by Sleep Final Mix
+Arbitrary Aspect Ratio (21:9 / 32:9 / 16:10) support for Kingdom Hearts Final Mix, Kingdom Hearts II Final Mix and Birth by Sleep Final Mix
 (PC, Steam), as a mod for [Keyhole](https://github.com/Zexyen/Keyhole). It's meant for any screen that isn't 16:9,
 and 16:9 looks the same as without it.
 
@@ -14,9 +14,7 @@ The games already draw the scene as big as the window but cover everything outsi
 Other menus stay in the middle. On screens taller than 16:9 the HUD and menus stay where they were too, so there's
 a bit of extra room above and below them. Pre-rendered films stay 16:9, as they would be distorted.
 
-It was tried on Linux at 21:9, 32:9, 16:10 and 4:3. Windows, a real Steam Deck and the game over screens are
-untested. So are Kingdom Hearts II's Gummi missions, the first game's boss fights, synthesis and Coliseum cups, and Birth by
-Sleep's minigames, boss fights and most of its worlds.
+It was tried on Linux at 21:9, 32:9, 16:10 and 4:3.
 
 In the first game, the Gummi Garage's building screen has a frame drawn for 16:9, so there's black beside it on
 ultrawide screens. Its Theater is a separate program that this mod doesn't change.

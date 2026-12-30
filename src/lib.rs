@@ -1,13 +1,15 @@
-//! Ultrawide and 16:10 support for Kingdom Hearts and Kingdom Hearts II, as a plugin for Keyhole or Panacea.
+//! Ultrawide and 16:10 support for Kingdom Hearts, Kingdom Hearts II and Birth by Sleep, as a plugin for Keyhole or
+//! Panacea.
 //!
-//! What only the first game needs is in `kh1`, the rest here is for the second one or both. They have the same
-//! engine but not much else in common.
+//! What only the first game needs is in `kh1` and Birth by Sleep's part is in `bbs`, the rest here is for the second
+//! game or all of them. They have the same engine but not much else in common.
 //!
 //! The game already draws the scene as big as the window, then paints bars over everything outside
 //! 16:9. This removes the bars, stops the game from skipping models outside the 16:9 view and stretches
 //! fades and the backgrounds of menus. On wider screens the HUD, the title and the shop move to the edges.
 //! It finds the code by its bytes, so other releases should work too if that code didn't change.
 #![cfg(any(windows, test))]
+mod bbs;
 mod kh1;
 
 use std::arch::naked_asm;
@@ -122,8 +124,8 @@ left!(eax_left, "eax", "[rax + 1]");
 left!(edx_left, "edx", "[rdx + 1]");
 
 /// The black bars around the game. They fill what this size leaves of the window, and it was just cut to
-/// 16:9, so take the full one. KH1's films keep them,
-/// as the scene is still there behind them. Setting the view's scale instead would stretch the HUD, which uses it too.
+/// 16:9, so take the full one. KH1's films keep them, as the scene is still there behind them, and so do a few of
+/// BBS's cutscenes. Setting the view's scale instead would stretch the HUD, which uses it too.
 #[unsafe(naked)]
 extern "C" fn picture() {
     naked_asm!(
@@ -435,6 +437,7 @@ enum Own {
     Kh1 { reach: usize },
     /// World and room, and the sides of the view a model can be skipped for being outside of, one bit each.
     Kh2 { area: usize, sides: [usize; 2] },
+    Bbs,
 }
 
 fn int(image: &[u8], at: usize) -> usize {
@@ -528,6 +531,14 @@ fn patch_kh1(image: &mut [u8], base: usize) -> Result<Game, String> {
     Ok(game)
 }
 
+fn patch_bbs(image: &mut [u8], base: usize) -> Result<Game, String> {
+    let game = Game { view: base + view(image)?, half: (bbs::SIZE.0 / 2.0, bbs::SIZE.1 / 2.0), own: Own::Bbs };
+    bbs::LAYOUT.store(base + one(image, bbs::DRAW_LAYOUT)?, Relaxed);
+    bbs::PART.store(base + one(image, bbs::DRAW_PART)?, Relaxed);
+    patch(image, &bbs::HOOKS)?;
+    Ok(game)
+}
+
 /// The margin beside the 4:3 layout. Up to 16:9 it stays as the game has it.
 fn margin(width: f32, height: f32, half: f32) -> f32 {
     half * (width / height * 9.0 / 16.0).max(1.0) - 256.0
@@ -539,6 +550,7 @@ fn tall(width: f32, height: f32, half: f32) -> i32 {
 }
 
 const KH1: &str = "KINGDOM HEARTS FINAL MIX.exe";
+const BBS: &str = "KINGDOM HEARTS Birth by Sleep FINAL MIX.exe";
 static GAME: OnceLock<Game> = OnceLock::new();
 
 #[cfg(windows)]
@@ -554,8 +566,9 @@ unsafe extern "C" fn OnInit(_mod: *const u16) {
         let base = GetModuleHandleA(std::ptr::null());
         let int = |o: usize| base.add(o).cast::<u32>().read_unaligned() as usize;
         let image = std::slice::from_raw_parts_mut(base, int(int(0x3c) + 80));
-        let kh1 = std::env::current_exe().is_ok_and(|exe| exe.ends_with(KH1));
-        if kh1 { patch_kh1(image, base as usize) } else { patch_kh2(image, base as usize) }
+        let is = |name| std::env::current_exe().is_ok_and(|exe| exe.ends_with(name));
+        let patch = if is(KH1) { patch_kh1 } else if is(BBS) { patch_bbs } else { patch_kh2 };
+        patch(image, base as usize)
     };
     match patched {
         Ok(game) => _ = GAME.set(game),
@@ -582,6 +595,14 @@ unsafe extern "C" fn OnFrame() {
         MARGIN.store(margin, Relaxed);
         TALL.store(tall, Relaxed);
         let (area, sides) = match game.own {
+            // It was made for 16:9, so that's where its margin starts.
+            Own::Bbs => {
+                let still = bbs::STILL.swap(false, Relaxed);
+                kh1::FILM.store(still, Relaxed);
+                bbs::DECKS.store(bbs::NO_DECKS, Relaxed);
+                MARGIN.store(if still { 0 } else { (exact + 256.0 - game.half.0) as i32 }, Relaxed);
+                return if still { TALL.store(0, Relaxed) };
+            }
             Own::Kh1 { reach } => return kh1::frame(reach as *mut [i32; 2], exact),
             Own::Kh2 { area, sides } => (area, sides),
         };
@@ -677,7 +698,11 @@ mod tests {
     #[ignore]
     fn finds_everything_in_the_games() {
         let folder = std::path::PathBuf::from(std::env::var_os("KEYHOLE_GAME").expect("set KEYHOLE_GAME"));
-        for (exe, patch) in [(KH1, patch_kh1 as fn(&mut [u8], usize) -> _), ("KINGDOM HEARTS II FINAL MIX.exe", patch_kh2)] {
+        for (exe, patch) in [
+            (KH1, patch_kh1 as fn(&mut [u8], usize) -> _),
+            (BBS, patch_bbs),
+            ("KINGDOM HEARTS II FINAL MIX.exe", patch_kh2),
+        ] {
             let file = std::fs::read(folder.join(exe)).unwrap();
             let pe = int(&file, 0x3c);
             let mut image = vec![0; int(&file, pe + 80)];
@@ -692,7 +717,7 @@ mod tests {
                 assert_eq!(sides.map(|s| image[s]), [0x3f; 2]);
             }
             let changed = image.iter().zip(&before).filter(|(a, b)| a != b).count();
-            assert!(changed > 50 && changed < 800, "{changed} bytes changed in {exe}");
+            assert!(changed > 30 && changed < 800, "{changed} bytes changed in {exe}");
             assert!(patch(&mut image, 0).is_err(), "patched twice");
             if let Some(out) = std::env::var_os("ULTRAWIDE_DUMP") {
                 std::fs::write(std::path::Path::new(&out).join(exe), &image).unwrap();

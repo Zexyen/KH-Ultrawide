@@ -1,31 +1,37 @@
 # KH2 Ultrawide
 
-Ultrawide and 16:10 support for Kingdom Hearts Final Mix and Kingdom Hearts II Final Mix (PC, Steam), as a mod for
-[Keyhole](https://github.com/Zexyen/Keyhole). It's meant for any screen that isn't 16:9, and 16:9 looks the same
-as without it.
+Ultrawide and 16:10 support for Kingdom Hearts Final Mix, Kingdom Hearts II Final Mix and Birth by Sleep Final Mix
+(PC, Steam), as a mod for [Keyhole](https://github.com/Zexyen/Keyhole). It's meant for any screen that isn't 16:9,
+and 16:9 looks the same as without it.
 
 The games already draw the scene as big as the window but cover everything outside 16:9 with bars. This mod:
 
 - removes the bars and keeps models outside the 16:9 view from disappearing
 - makes fades, dimmed screens and the backgrounds of menus fill the screen
-- moves the HUD, the title and the shop to the edges of ultrawide screens
+- moves the HUD, the title, Kingdom Hearts II's shop and Birth by Sleep's command deck panels to the edges of
+  ultrawide screens
 
 Other menus stay in the middle. On screens taller than 16:9 the HUD and menus stay where they were too, so there's
 a bit of extra room above and below them. Pre-rendered films stay 16:9, as they would be distorted.
 
 It was tried on Linux at 21:9, 32:9, 16:10 and 4:3. Windows, a real Steam Deck and the game over screens are
-untested. So are Kingdom Hearts II's Gummi missions, and the first game's boss fights, synthesis and Coliseum cups.
+untested. So are Kingdom Hearts II's Gummi missions, the first game's boss fights, synthesis and Coliseum cups, and Birth by
+Sleep's minigames, boss fights and most of its worlds.
 
 In the first game, the Gummi Garage's building screen has a frame drawn for 16:9, so there's black beside it on
 ultrawide screens. Its Theater is a separate program that this mod doesn't change.
 
+Some of Birth by Sleep's cutscenes have a drawn picture for a background instead of a real room. There's nothing past
+16:9 in those, so they keep their black bars. On ultrawide screens the scores and the map on the Command Board stay
+where they are at 16:9.
+
 ## Install
 
 In Keyhole's mod manager, install `Zexyen/KH2-Ultrawide`, turn it on and restart the game. Since v0.1.4 each game has
-its own list of mods, so install it in both lists if you want it in both games.
+its own list of mods, so install it in the list of every game you want it in.
 
-By hand, copy `mod.yml` and `ultrawide.dll` into `mods/ultrawide/` in the game folder for Kingdom Hearts II, and into
-`mods/kh1/ultrawide/` for the first game.
+By hand, copy `mod.yml` and `ultrawide.dll` into `mods/ultrawide/` in the game folder for Kingdom Hearts II, into
+`mods/kh1/ultrawide/` for the first game and into `mods/bbs/ultrawide/` for Birth by Sleep.
 
 Then set Game Settings > Display > Screen Mode to Borderless Fullscreen, which always uses the size of your screen.
 Fullscreen only fills it if you pick your screen's own resolution, and Windowed only offers 16:9 sizes. Steam Cloud
@@ -48,7 +54,7 @@ If the mod doesn't recognise the game's code it changes nothing and says why in 
 
 `play.py` checks the mod in Kingdom Hearts II on Linux. It plays by itself
 with the mods you have installed, takes pictures of the title, menus, shop, save point, world map and fades, and
-reports any that don't fill the screen. The first game has to be tried by hand.
+reports any that don't fill the screen. The other two games have to be tried by hand.
 
     ./play.py <game folder> --mod .                             this folder's build at 3440x1440, all three runs
     ./play.py <game folder> --mod . --size 1920x1200 garden     one run at another size

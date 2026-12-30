@@ -1,4 +1,4 @@
-# KH2 Ultrawide
+# KH Ultrawide
 
 Ultrawide and 16:10 support for Kingdom Hearts Final Mix, Kingdom Hearts II Final Mix and Birth by Sleep Final Mix
 (PC, Steam), as a mod for [Keyhole](https://github.com/Zexyen/Keyhole). It's meant for any screen that isn't 16:9,
@@ -27,7 +27,7 @@ where they are at 16:9.
 
 ## Install
 
-In Keyhole's mod manager, install `Zexyen/KH2-Ultrawide`, turn it on and restart the game. Since v0.1.4 each game has
+In Keyhole's mod manager, install `Zexyen/KH-Ultrawide`, turn it on and restart the game. Since v0.1.4 each game has
 its own list of mods, so install it in the list of every game you want it in.
 
 By hand, copy `mod.yml` and `ultrawide.dll` into `mods/ultrawide/` in the game folder for Kingdom Hearts II, into

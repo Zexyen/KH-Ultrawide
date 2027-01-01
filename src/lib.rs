@@ -582,10 +582,15 @@ unsafe extern "C" fn OnInit(_mod: *const u16) {
         let is = |name| std::env::current_exe().is_ok_and(|exe| exe.ends_with(name));
         let patch = if is(KH1) { patch_kh1 } else if is(BBS) { patch_bbs } else { patch_kh2 };
         let patched = patch(image, base as usize);
-        if let Ok(Game { own: Own::Kh2 { .. }, .. }) = patched {
-            settings::load();
+        if let Ok(game) = &patched {
+            let (key, add): (_, fn(&mut [u8], usize) -> _) = match game.own {
+                Own::Kh1 { .. } => ("kh1_hud", kh1::add),
+                Own::Kh2 { .. } => ("kh2_hud", settings::add),
+                Own::Bbs => ("bbs_hud", bbs::add),
+            };
+            settings::load(key);
             // The rest works without it.
-            if let Err(e) = settings::add(image, base as usize) {
+            if let Err(e) = add(image, base as usize) {
                 log(&format!("no HUD Position in the Config menu: {e}"));
             }
         }
@@ -733,11 +738,16 @@ mod tests {
             let found: Game = patch(&mut image, 0).unwrap();
             if let Own::Kh2 { sides, .. } = found.own {
                 assert_eq!(sides.map(|s| image[s]), [0x3f; 2]);
-                settings::add(&mut image, 0).unwrap();
-                assert!(settings::add(&mut image, 0).is_err(), "added twice");
             }
+            let add = match found.own {
+                Own::Kh1 { .. } => kh1::add,
+                Own::Kh2 { .. } => settings::add,
+                Own::Bbs => bbs::add,
+            };
+            add(&mut image, 0).unwrap();
+            assert!(add(&mut image, 0).is_err(), "added twice in {exe}");
             let changed = image.iter().zip(&before).filter(|(a, b)| a != b).count();
-            assert!(changed > 30 && changed < 800, "{changed} bytes changed in {exe}");
+            assert!(changed > 30 && changed < 1000, "{changed} bytes changed in {exe}");
             assert!(patch(&mut image, 0).is_err(), "patched twice");
             if let Some(out) = std::env::var_os("ULTRAWIDE_DUMP") {
                 std::fs::write(std::path::Path::new(&out).join(exe), &image).unwrap();

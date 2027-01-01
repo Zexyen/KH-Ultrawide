@@ -25,12 +25,18 @@ where they are at 16:9.
 
 ## HUD position
 
-In Kingdom Hearts II you can keep the HUD in the middle instead. Open the pause menu, go to Config and set HUD Position
-to Full Screen or Centered. It changes when you leave Config. Centered puts the HUD where it is on a 16:9 screen, and
-fades, menus, the title and the shop still fill the screen. The row is in English in every language.
+You can keep the HUD in the middle instead. Open the pause menu, go to Config and set HUD Position to Full Screen or
+Centered. It changes right away in the first game, and when you leave Config in the other two. Centered puts the HUD
+where it is on a 16:9 screen, and everything else still fills the screen. In the first game, what's on screen while
+you fly the Gummi Ship stays at the edges. The row is in English in every language.
 
-It's saved in `ultrawide.cfg` in the game folder and not in your saves, so each computer can have its own. To change it
-without the menu, put `kh2_hud = centered` or `kh2_hud = full` in that file before you start the game.
+It's saved in `ultrawide.cfg` in the game folder and not in your saves, so each computer can have its own. Each game
+has its own line in it. To change it without the menu, put any of these in that file before you start the game, with
+`centered` or `full`:
+
+    kh1_hud = centered
+    kh2_hud = centered
+    bbs_hud = centered
 
 If another mod changes the Config menu too, the row isn't added and `ultrawide.log` says why. The rest still works.
 

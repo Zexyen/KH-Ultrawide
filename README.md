@@ -1,7 +1,7 @@
 # KH Ultrawide
 
-Arbitrary Aspect Ratio (21:9 / 32:9 / 16:10) support for Kingdom Hearts Final Mix, Kingdom Hearts II Final Mix, Birth by Sleep Final Mix
-and Dream Drop Distance HD (PC, Steam), as a mod for [Keyhole](https://github.com/Zexyen/Keyhole). It's meant for any screen that isn't 16:9,
+Arbitrary Aspect Ratio (21:9 / 32:9 / 16:10) support for Kingdom Hearts Final Mix, Re:Chain of Memories, Kingdom Hearts II Final Mix,
+Birth by Sleep Final Mix and Dream Drop Distance HD (PC, Steam), as a mod for [Keyhole](https://github.com/Zexyen/Keyhole). It's meant for any screen that isn't 16:9,
 and 16:9 looks the same as without it.
 
 The games already draw the scene as big as the window but cover everything outside 16:9 with bars. This mod:
@@ -23,6 +23,10 @@ Some of Birth by Sleep's cutscenes have a drawn picture for a background instead
 16:9 in those, so they keep their black bars. On ultrawide screens the scores and the map on the Command Board stay
 where they are at 16:9.
 
+Re:Chain of Memories was tried in Castle Oblivion, the first battle in Traverse Town, one save in Halloween Town and
+the pause menu. Boss fights, the Moogle Shop, the minigames and Riku's story haven't been checked, so something there
+may still be in the wrong place or end at 16:9.
+
 Dream Drop Distance was only tried in its first hour or so: the Ursula fight, the first dive and Traverse Town up to
 your first Spirit. Later worlds, the world map, Flick Rush and Riku's side haven't been checked, so something there may
 still be in the wrong place or end at 16:9. Some versions of Proton show only a black screen in this game, with or
@@ -41,9 +45,12 @@ has its own line in it. To change it without the menu, put any of these in that 
 `centered` or `full`:
 
     kh1_hud = centered
+    recom_hud = centered
     kh2_hud = centered
     bbs_hud = centered
     kh3d_hud = centered
+
+Re:Chain of Memories doesn't have the row in its menu, so the file is the only way to change it there.
 
 If another mod changes the Config menu too, the row isn't added and `ultrawide.log` says why. The rest still works.
 
@@ -53,8 +60,8 @@ In Keyhole's mod manager, install `Zexyen/KH-Ultrawide`, turn it on and restart 
 its own list of mods, so install it in the list of every game you want it in.
 
 By hand, copy `mod.yml` and `ultrawide.dll` into `mods/ultrawide/` in the game folder for Kingdom Hearts II, into
-`mods/kh1/ultrawide/` for the first game, into `mods/bbs/ultrawide/` for Birth by Sleep and into `mods/kh3d/ultrawide/`
-for Dream Drop Distance.
+`mods/kh1/ultrawide/` for the first game, into `mods/recom/ultrawide/` for Re:Chain of Memories, into
+`mods/bbs/ultrawide/` for Birth by Sleep and into `mods/kh3d/ultrawide/` for Dream Drop Distance.
 
 Then set Game Settings > Display > Screen Mode to Borderless Fullscreen, which always uses the size of your screen.
 Fullscreen only fills it if you pick your screen's own resolution, and Windowed only offers 16:9 sizes. Steam Cloud

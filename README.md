@@ -31,9 +31,10 @@ without mods. Proton 9.0 and GE-Proton11-9 worked.
 ## HUD position
 
 You can keep the HUD in the middle instead. Open the pause menu, go to Config and set HUD Position to Full Screen or
-Centered. It changes right away in the first game, and when you leave Config in Kingdom Hearts II and Birth by Sleep.
+Centered. It changes right away in the first game and Dream Drop Distance, and when you leave Config in the other two.
 Centered puts the HUD where it is on a 16:9 screen, and everything else still fills the screen. In the first game,
-what's on screen while you fly the Gummi Ship stays at the edges. The row is in English in every language.
+what's on screen while you fly the Gummi Ship stays at the edges. The row is in English in every language. Dream Drop
+Distance's Default settings button puts it back to Full Screen.
 
 It's saved in `ultrawide.cfg` in the game folder and not in your saves, so each computer can have its own. Each game
 has its own line in it. To change it without the menu, put any of these in that file before you start the game, with
@@ -43,8 +44,6 @@ has its own line in it. To change it without the menu, put any of these in that 
     kh2_hud = centered
     bbs_hud = centered
     kh3d_hud = centered
-
-Dream Drop Distance has no row in its Config menu yet, so there you can only change it in the file.
 
 If another mod changes the Config menu too, the row isn't added and `ultrawide.log` says why. The rest still works.
 

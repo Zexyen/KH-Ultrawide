@@ -1,7 +1,7 @@
 //! Dream Drop Distance. It's built like Birth by Sleep, with the same kinds of layouts, but measures from the middle
 //! of the screen and draws every quad by itself.
-use crate::settings::CENTERED;
-use crate::{Buffer, Hook, MARGIN, TALL, bbs, picture, widen_settings};
+use crate::settings::{CENTERED, keep};
+use crate::{Buffer, Hook, MARGIN, TALL, bbs, code, find, follow, free, int, one, patch, picture, widen_settings};
 use std::arch::naked_asm;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering::Relaxed};
 
@@ -216,6 +216,166 @@ fn menu(v: [f32; 4], across: (f32, f32), drawn: f32, half: f32, more: f32, tall:
         _ if v == to && last => v.max(half + more),
         _ => v,
     })
+}
+
+/// The game's functions that the calls below replace: where the save has the settings, changing one, going back to the
+/// defaults, and looking up a text.
+static SAVED: AtomicUsize = AtomicUsize::new(0);
+static SET: AtomicUsize = AtomicUsize::new(0);
+static RESET: AtomicUsize = AtomicUsize::new(0);
+static LOOKUP: AtomicUsize = AtomicUsize::new(0);
+
+/// Config has 9 rows, each with the number of its setting and its title. It shows 7 at a time.
+const ROWS: usize = 9;
+const ROW: usize = 8;
+const SETTINGS: [usize; ROWS] = [1, 2, 9, 3, 4, 5, 7, 8, 10];
+/// The new row's setting, which the game has room for but doesn't use.
+const SETTING: usize = 11;
+
+/// The game's own text doesn't use these numbers.
+const TEXT: u32 = 0x34197e00;
+static LINES: [&[u16]; 5] = [
+    &utf16(b"HUD Position\0"),
+    &utf16(b"Full Screen\0"),
+    &utf16(b"Centered\0"),
+    &utf16(b"Move the HUD to the edges of wide screens.\0"),
+    &utf16(b"Keep the HUD in the middle, where 16:9 ends.\0"),
+];
+/// An option of another row, for what the game keeps next to a text, like its font.
+const LIKE: u32 = 0x34191500;
+
+const fn utf16<const N: usize>(text: &[u8; N]) -> [u16; N] {
+    let mut out = [0; N];
+    let mut i = 0;
+    while i < N {
+        out[i] = text[i] as u16;
+        i += 1;
+    }
+    out
+}
+
+/// In the function that reads a setting, which adds its number to where the save has them. Ours isn't in there.
+#[unsafe(naked)]
+extern "C" fn saved() {
+    naked_asm!(
+        "sub rsp, 0x28", "call [rip + {f}]", "add rsp, 0x28", "cmp ebx, {n}", "jne 2f", "lea rax, [rip + {c}]",
+        "sub rax, {n}", "2: ret",
+        f = sym SAVED, n = const SETTING, c = sym CENTERED
+    )
+}
+
+unsafe extern "win64" fn set(setting: i32, to: u8) {
+    if setting == SETTING as i32 {
+        return keep(to == 1);
+    }
+    let set: unsafe extern "win64" fn(i32, u8) = unsafe { std::mem::transmute(SET.load(Relaxed)) };
+    unsafe { set(setting, to) }
+}
+
+unsafe extern "win64" fn reset(saved: *mut u8) {
+    keep(false);
+    let reset: unsafe extern "win64" fn(*mut u8) = unsafe { std::mem::transmute(RESET.load(Relaxed)) };
+    unsafe { reset(saved) }
+}
+
+unsafe extern "win64" fn text(language: u8, id: u32, to: *mut *const u16, style: *mut u64) -> i32 {
+    let ours = LINES.get(id.wrapping_sub(TEXT) as usize);
+    unsafe {
+        let lookup: unsafe extern "win64" fn(u8, u32, *mut *const u16, *mut u64) -> i32 =
+            std::mem::transmute(LOOKUP.load(Relaxed));
+        let found = lookup(language, if ours.is_some() { LIKE } else { id }, to, style);
+        if let Some(text) = ours {
+            to.write(text.as_ptr());
+        }
+        found
+    }
+}
+
+/// Once the game has the text of a row's option in ebx. The setting is in r14 and what it's set to in sil.
+#[unsafe(naked)]
+extern "C" fn option() {
+    naked_asm!(
+        "cmp r14d, {n}", "jne 2f", "movzx ebx, sil", "add ebx, {t}",
+        "2: mov ecx, [rdi]", "xor r14d, r14d", "mov [rsp + 0x30], r14", "ret",
+        n = const SETTING, t = const TEXT + 1
+    )
+}
+
+/// The same for the line of help, with the setting in esi and what it's set to in dil.
+#[unsafe(naked)]
+extern "C" fn help() {
+    naked_asm!(
+        "cmp esi, {n}", "jne 2f", "movzx ebx, dil", "add ebx, {t}", "2: mov rdi, [rsp + 0x48]", "ret",
+        n = const SETTING, t = const TEXT + 3
+    )
+}
+
+const SAVED_CALL: &str = "4053 4883ec20 4863d9 |e8???????? 488bc8 83fb05";
+const SET_CALL: &str = "0fbecb |e8???????? 0fb7d6 488bcf";
+const RESET_CALL: &str = "e8???????? 488bc8 |e8???????? 488bcf e8???????? 0fb7d3 488bcf";
+const LOOKUP_CALL: &str = "8bf1 418bd2 0fb6c8 |e8???????? 85c0 0f84???????? 4885db 7423";
+
+/// Adds HUD Position to the Config page, as the last row. Nothing is changed unless all of it is found.
+pub fn add(image: &mut [u8], base: usize) -> Result<(), String> {
+    // Everything that reads the table, which is relative to the start of the game. The second wants a row's title.
+    let mut places = vec![];
+    for (pattern, count) in [
+        ("410fb7b4c6|???????? 8bce e8", 1),
+        ("448b8c33|???????? e8", 1),
+        ("83bc33|???????? 05 7507 ba03000000", 1),
+        ("440fb7b433|???????? 418bce e8", 1),
+        ("0fb69cc1|???????? 80fb05", 2),
+    ] {
+        let area = code(image);
+        places.extend(find(&image[area.clone()], pattern, count)?.into_iter().map(|at| area.start + at));
+    }
+    let old = int(image, places[0]);
+    let mut rows = image.get(old..old + ROWS * ROW).ok_or("the Config menu is not where it should be")?.to_vec();
+    // How many options each setting has, 255 for the unused ones.
+    let counts = follow(image, one(image, "4863c1 488d0d|???????? 0fb60408 c3 cc 48c701")?);
+    if (0..ROWS).any(|i| int(&rows, i * ROW) != SETTINGS[i])
+        || places.iter().enumerate().any(|(i, at)| int(image, *at) != old + if i == 1 { 4 } else { 0 })
+        || image.get(counts + SETTING) != Some(&0xff)
+    {
+        return Err("the Config menu is not the game's own".into());
+    }
+    let total = one(image, "c787a2000000|09000700")?;
+    let last = one(image, "6683f9|09 7c05 b908000000")?;
+    // The scroll bar: what it divides the row by, and how long it is.
+    let steps = one(image, "f30f5e1d|???????? f30f591d???????? f30f58d8 f30f585b38")?;
+    let length = one(image, "f30f1015|???????? ba5e000000 8b4b44 4533c9")?;
+    for (to, call) in [(&SAVED, SAVED_CALL), (&SET, SET_CALL), (&RESET, RESET_CALL), (&LOOKUP, LOOKUP_CALL)] {
+        to.store(base + follow(image, one(image, call)? + 1), Relaxed);
+    }
+    let hooks: [Hook; 6] = [
+        (SAVED_CALL, 1, 5, saved),
+        (SET_CALL, 1, 5, unsafe { std::mem::transmute(set as *const ()) }),
+        (RESET_CALL, 1, 5, unsafe { std::mem::transmute(reset as *const ()) }),
+        (LOOKUP_CALL, 1, 5, unsafe { std::mem::transmute(text as *const ()) }),
+        ("|8b0f 4533f6 4c89742428 ba0b000000 448bcb", 1, 10, option),
+        ("|488b7c2440 8bc3 488b5c2430 488b742438 4c8b742420", 1, 5, help),
+    ];
+    rows.extend([SETTING as u32, TEXT].iter().flat_map(|v| v.to_le_bytes()));
+    let bar = rows.len();
+    let count = ROWS as f32 + 1.0;
+    rows.extend([count, 222.0 * 7.0 / count].iter().flat_map(|v| v.to_le_bytes()));
+    free(image, rows.len() + 16 + hooks.len() * 16)?;
+    patch(image, &hooks)?;
+
+    let table = free(image, rows.len())?;
+    image[table..table + rows.len()].copy_from_slice(&rows);
+    for (i, at) in places.into_iter().enumerate() {
+        let to = table + if i == 1 { 4 } else { 0 };
+        image[at..at + 4].copy_from_slice(&(to as u32).to_le_bytes());
+    }
+    for (at, to) in [(steps, bar), (length, bar + 4)] {
+        image[at..at + 4].copy_from_slice(&((table + to).wrapping_sub(at + 4) as u32).to_le_bytes());
+    }
+    image[total] = ROWS as u8 + 1;
+    image[last] = ROWS as u8 + 1;
+    image[last + 4] = ROWS as u8;
+    image[counts + SETTING] = 2;
+    Ok(())
 }
 
 #[cfg(test)]

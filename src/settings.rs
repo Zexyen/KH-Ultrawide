@@ -1,5 +1,5 @@
 //! The HUD Position row in the games' own Config menus: the file that remembers it, and Kingdom Hearts II's row. The
-//! other two are in `kh1` and `bbs`.
+//! other games' are in `kh1`, `bbs` and `kh3d`.
 use crate::{Hook, code, follow, free, one, patch};
 use std::arch::naked_asm;
 use std::path::PathBuf;

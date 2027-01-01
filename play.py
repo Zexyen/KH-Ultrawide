@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Plays Kingdom Hearts II by itself, with your mods, and takes pictures of its full screen menus and effects.
 
-    ./play.py <game folder> [--size 3440x1440] [--out <folder>] [--mod <folder> ...] [title garden world]
+    ./play.py <game folder> [--size 3440x1440] [--out <folder>] [--mod <folder> ...] [title garden world hud]
 
-Each run starts the game anew. `garden` and `world` need the randomizer's Garden of Assemblage, where a new game
+Each run starts the game anew. All but `title` need the randomizer's Garden of Assemblage, where a new game
 has a shop and a save point within reach. Every picture is checked for a seam where 16:9 ends, and the exit code
 is 1 if there is one.
 
@@ -266,6 +266,27 @@ def garden(g):
     g.picture("save-question")
 
 
+def hud(g):
+    """Centers the HUD in the Config menu, then looks if that was saved and puts it back."""
+    to_garden(g)
+    g.picture("full")
+    for name, down, row in [("centered", "ssssss", "sssssss"), ("full", "", "")]:
+        g.press("m", then=1.5)
+        # The menu opens where you left it.
+        g.press(*down, "Return", then=0.5)
+        time.sleep(1.5)
+        g.press(*row, then=0.4)
+        g.picture(f"config-before-{name}")
+        g.press("d", then=1)
+        g.picture(f"config-{name}")
+        g.press("BackSpace", then=1.5)
+        g.press("BackSpace", then=3)
+        g.picture(f"{name}-after")
+        saved = (HOME / "game/ultrawide.cfg").read_text()
+        if saved != f"kh2_hud = {name}\n":
+            sys.exit(f"Not saved as {name}: {saved}")
+
+
 def world(g):
     to_garden(g)
     # Walks out, then changes where the game is about to go. That has to be quick.
@@ -288,7 +309,7 @@ def world(g):
     g.picture("world-menu")
 
 
-RUNS = {"title": title, "garden": garden, "world": world}
+RUNS = {"title": title, "garden": garden, "world": world, "hud": hud}
 
 
 def main():

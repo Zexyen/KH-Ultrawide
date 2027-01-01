@@ -23,6 +23,17 @@ Some of Birth by Sleep's cutscenes have a drawn picture for a background instead
 16:9 in those, so they keep their black bars. On ultrawide screens the scores and the map on the Command Board stay
 where they are at 16:9.
 
+## HUD position
+
+In Kingdom Hearts II you can keep the HUD in the middle instead. Open the pause menu, go to Config and set HUD Position
+to Full Screen or Centered. It changes when you leave Config. Centered puts the HUD where it is on a 16:9 screen, and
+fades, menus, the title and the shop still fill the screen. The row is in English in every language.
+
+It's saved in `ultrawide.cfg` in the game folder and not in your saves, so each computer can have its own. To change it
+without the menu, put `kh2_hud = centered` or `kh2_hud = full` in that file before you start the game.
+
+If another mod changes the Config menu too, the row isn't added and `ultrawide.log` says why. The rest still works.
+
 ## Install
 
 In Keyhole's mod manager, install `Zexyen/KH-Ultrawide`, turn it on and restart the game. Since v0.1.4 each game has
@@ -50,15 +61,16 @@ If the mod doesn't recognise the game's code it changes nothing and says why in 
     cargo test
     KEYHOLE_GAME=<game folder> cargo test -- --ignored    # finds every place it changes in your copy of the games
 
-`play.py` checks the mod in Kingdom Hearts II on Linux. It plays by itself
-with the mods you have installed, takes pictures of the title, menus, shop, save point, world map and fades, and
-reports any that don't fill the screen. The other two games have to be tried by hand.
+`play.py` checks the mod in Kingdom Hearts II on Linux. It plays by itself with the mods you have installed,
+takes pictures of the title, menus, shop, save point, world map and fades, and reports any that don't fill the
+screen. It also changes HUD Position and checks that it gets saved. The other two games have to be tried by
+hand.
 
-    ./play.py <game folder> --mod .                             this folder's build at 3440x1440, all three runs
+    ./play.py <game folder> --mod .                             this folder's build at 3440x1440, all four runs
     ./play.py <game folder> --mod . --size 1920x1200 garden     one run at another size
     ./play.py <game folder>                                     only the mods you have installed
 
-The runs are `title`, `garden` and `world`. The last two need the randomizer's Garden of Assemblage mod. The
+The runs are `title`, `garden`, `world` and `hud`. All but `title` need the randomizer's Garden of Assemblage mod. The
 game runs hidden with a copy of its Proton prefix, so your saves aren't touched. Steam has to be running, and
 you need gamescope, xdotool and ImageMagick.
 

@@ -599,8 +599,7 @@ unsafe extern "C" fn OnInit(_mod: *const u16) {
                 Own::Kh1 { .. } => ("kh1_hud", kh1::add),
                 Own::Kh2 { .. } => ("kh2_hud", settings::add),
                 Own::Bbs => ("bbs_hud", bbs::add),
-                // Only from the file, as its Config menu has no row for it.
-                Own::Kh3d => ("kh3d_hud", |_, _| Ok(())),
+                Own::Kh3d => ("kh3d_hud", kh3d::add),
             };
             settings::load(key);
             // The rest works without it.
@@ -759,16 +758,14 @@ mod tests {
             if let Own::Kh2 { sides, .. } = found.own {
                 assert_eq!(sides.map(|s| image[s]), [0x3f; 2]);
             }
-            let add: Option<fn(&mut [u8], usize) -> _> = match found.own {
-                Own::Kh1 { .. } => Some(kh1::add),
-                Own::Kh2 { .. } => Some(settings::add),
-                Own::Bbs => Some(bbs::add),
-                Own::Kh3d => None,
+            let add = match found.own {
+                Own::Kh1 { .. } => kh1::add,
+                Own::Kh2 { .. } => settings::add,
+                Own::Bbs => bbs::add,
+                Own::Kh3d => kh3d::add,
             };
-            if let Some(add) = add {
-                add(&mut image, 0).unwrap();
-                assert!(add(&mut image, 0).is_err(), "added twice in {exe}");
-            }
+            add(&mut image, 0).unwrap();
+            assert!(add(&mut image, 0).is_err(), "added twice in {exe}");
             let changed = image.iter().zip(&before).filter(|(a, b)| a != b).count();
             assert!(changed > 30 && changed < 1000, "{changed} bytes changed in {exe}");
             assert!(patch(&mut image, 0).is_err(), "patched twice");

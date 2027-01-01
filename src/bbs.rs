@@ -1,6 +1,7 @@
 //! Birth by Sleep Final Mix. It was made for 16:9, so nothing in it knows of a wider screen. Everything 2D is a
 //! layout from a file with a name, which tells the HUD from menus.
-use crate::{Buffer, Hook, MARGIN, TALL, picture, widen_settings};
+use crate::settings::{CENTERED, keep};
+use crate::{Buffer, Hook, MARGIN, TALL, follow, one, patch, picture, widen_settings};
 use std::arch::naked_asm;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering::Relaxed};
 
@@ -113,7 +114,8 @@ unsafe extern "win64" fn know(task: *const u8) {
             HUD
         } else {
             let (from, to) = shown();
-            SHIFT.store(side((from + to) / 2.0) * MARGIN.load(Relaxed), Relaxed);
+            let margin = if CENTERED.load(Relaxed) { 0 } else { MARGIN.load(Relaxed) };
+            SHIFT.store(side((from + to) / 2.0) * margin, Relaxed);
             HUD
         }
     };
@@ -253,6 +255,89 @@ pub fn title(v: [f32; 4], all: (f32, f32), drawn: f32, size: f32, more: f32, tal
         _ if drawn <= 40.0 => v.map(|v| if v >= size { size + more } else { v - more }),
         _ => v.map(|v| if from + to < size { v - more } else { v + more }),
     }
+}
+
+/// The game's functions that look up a text, and make the list of rows in Config.
+static LOOKUP: AtomicUsize = AtomicUsize::new(0);
+static LIST: AtomicUsize = AtomicUsize::new(0);
+
+/// The new row's number. The game has 7, and the PSP had more on a second page that nothing opens anymore, so their
+/// numbers, texts and values are free.
+const ROW: usize = 7;
+/// Where the list has what each row is set to.
+const VALUES: usize = 0x234;
+/// The game's numbers for the new row's title and help, then ours for its options, as the game's are in use.
+const TITLE_TEXT: u32 = 0x34320307;
+const HELP_TEXT: u32 = 0x34321b00;
+const OPTION_TEXT: u32 = 0x34327e00;
+/// The first option of another row, for what the game keeps next to a text, like its font.
+const LIKE: u32 = 0x34320500;
+
+/// Replaces the call that looks up a text to show.
+unsafe extern "win64" fn text(id: u32, to: *mut *const u8, style: *mut u64, next: *mut u16, skip: u8) -> i32 {
+    let ours = match id {
+        TITLE_TEXT => Some(c"HUD Position"),
+        OPTION_TEXT => Some(c"Full Screen"),
+        0x34327e01 => Some(c"Centered"),
+        HELP_TEXT => Some(c"Move the HUD to the edges of wide screens."),
+        0x34321b01 => Some(c"Keep the HUD in the middle, where 16:9 ends."),
+        _ => None,
+    };
+    unsafe {
+        let lookup: unsafe extern "win64" fn(u32, *mut *const u8, *mut u64, *mut u16, u8) -> i32 =
+            std::mem::transmute(LOOKUP.load(Relaxed));
+        let found = lookup(if ours.is_some() { LIKE } else { id }, to, style, next, skip);
+        if let Some(text) = ours {
+            to.write(text.as_ptr().cast());
+        }
+        found
+    }
+}
+
+/// Replaces the call that makes the list.
+unsafe extern "win64" fn open(list: *mut u8) -> *mut u8 {
+    unsafe {
+        let make: unsafe extern "win64" fn(*mut u8) -> *mut u8 = std::mem::transmute(LIST.load(Relaxed));
+        let list = make(list);
+        list.add(VALUES + ROW).write(CENTERED.load(Relaxed) as u8);
+        list
+    }
+}
+
+/// When the list goes away, which is when you leave the page.
+#[unsafe(naked)]
+extern "C" fn close() {
+    naked_asm!("mov edi, edx", "mov rbx, rcx", "sub rsp, 0x28", "call {k}", "add rsp, 0x28", "mov rcx, rbx", "ret", k = sym apply)
+}
+
+unsafe extern "win64" fn apply(list: *const u8) {
+    keep(unsafe { list.add(VALUES + ROW).read() } == 1);
+}
+
+const TEXT_CALL: &str = "4533c9 885c2420 |e8???????? 85c0 0f84???????? 399c24d0020000";
+const LIST_CALL: &str = "4885c0 740a 488bc8 |e8???????? eb03 488bc7 488983a8000000 fe839b000000";
+
+/// Adds HUD Position to the Config page, as the last row. Nothing is changed unless all of it is found.
+pub fn add(image: &mut [u8], base: usize) -> Result<(), String> {
+    let rows = one(image, "c78794000000|07000000 4088b742020000")?;
+    let options = one(image, "81c3|04323400 c1e308 448bc3")?;
+    // How many options each row has.
+    let counts = follow(image, one(image, "0fb6da 4c8d05|???????? 4c8bf1 458d6c2401")?);
+    if image.get(counts..counts + ROW + 1) != Some(&[2, 2, 2, 2, 2, 1, 1, 0]) {
+        return Err("the Config menu is not the game's own".into());
+    }
+    LOOKUP.store(base + follow(image, one(image, TEXT_CALL)? + 1), Relaxed);
+    LIST.store(base + follow(image, one(image, LIST_CALL)? + 1), Relaxed);
+    let hooks: [Hook; 3] = [
+        (TEXT_CALL, 1, 5, unsafe { std::mem::transmute(text as *const ()) }),
+        (LIST_CALL, 1, 5, unsafe { std::mem::transmute(open as *const ()) }),
+        ("4883ec30 48c7442420feffffff 48895c2440 |8bfa 488bd9 488d05???????? 488901 e8???????? 90 4885c0 740e 8b08 c1e917", 1, 5, close),
+    ];
+    patch(image, &hooks)?;
+    image[rows] = ROW as u8 + 1;
+    image[counts + ROW] = 2;
+    image[options..options + 4].copy_from_slice(&((OPTION_TEXT >> 8) - ROW as u32).to_le_bytes());
+    Ok(())
 }
 
 #[cfg(test)]

@@ -28,6 +28,26 @@ your first Spirit. Later worlds, the world map, Flick Rush and Riku's side haven
 still be in the wrong place or end at 16:9. Some versions of Proton show only a black screen in this game, with or
 without mods. Proton 9.0 and GE-Proton11-9 worked.
 
+## HUD position
+
+You can keep the HUD in the middle instead. Open the pause menu, go to Config and set HUD Position to Full Screen or
+Centered. It changes right away in the first game, and when you leave Config in Kingdom Hearts II and Birth by Sleep.
+Centered puts the HUD where it is on a 16:9 screen, and everything else still fills the screen. In the first game,
+what's on screen while you fly the Gummi Ship stays at the edges. The row is in English in every language.
+
+It's saved in `ultrawide.cfg` in the game folder and not in your saves, so each computer can have its own. Each game
+has its own line in it. To change it without the menu, put any of these in that file before you start the game, with
+`centered` or `full`:
+
+    kh1_hud = centered
+    kh2_hud = centered
+    bbs_hud = centered
+    kh3d_hud = centered
+
+Dream Drop Distance has no row in its Config menu yet, so there you can only change it in the file.
+
+If another mod changes the Config menu too, the row isn't added and `ultrawide.log` says why. The rest still works.
+
 ## Install
 
 In Keyhole's mod manager, install `Zexyen/KH-Ultrawide`, turn it on and restart the game. Since v0.1.4 each game has
@@ -58,15 +78,16 @@ If the mod doesn't recognise the game's code it changes nothing and says why in 
 
 Dream Drop Distance is in the HD 2.8 folder, so run the last one again with that folder to check it.
 
-`play.py` checks the mod in Kingdom Hearts II on Linux. It plays by itself
-with the mods you have installed, takes pictures of the title, menus, shop, save point, world map and fades, and
-reports any that don't fill the screen. The other games have to be tried by hand.
+`play.py` checks the mod in Kingdom Hearts II on Linux. It plays by itself with the mods you have installed,
+takes pictures of the title, menus, shop, save point, world map and fades, and reports any that don't fill the
+screen. It also changes HUD Position and checks that it gets saved. The other games have to be tried
+by hand.
 
-    ./play.py <game folder> --mod .                             this folder's build at 3440x1440, all three runs
+    ./play.py <game folder> --mod .                             this folder's build at 3440x1440, all four runs
     ./play.py <game folder> --mod . --size 1920x1200 garden     one run at another size
     ./play.py <game folder>                                     only the mods you have installed
 
-The runs are `title`, `garden` and `world`. The last two need the randomizer's Garden of Assemblage mod. The
+The runs are `title`, `garden`, `world` and `hud`. All but `title` need the randomizer's Garden of Assemblage mod. The
 game runs hidden with a copy of its Proton prefix, so your saves aren't touched. Steam has to be running, and
 you need gamescope, xdotool and ImageMagick.
 

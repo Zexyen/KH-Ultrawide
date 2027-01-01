@@ -1,5 +1,6 @@
 //! Dream Drop Distance. It's built like Birth by Sleep, with the same kinds of layouts, but measures from the middle
 //! of the screen and draws every quad by itself.
+use crate::settings::CENTERED;
 use crate::{Buffer, Hook, MARGIN, TALL, bbs, picture, widen_settings};
 use std::arch::naked_asm;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering::Relaxed};
@@ -72,10 +73,10 @@ unsafe extern "win64" fn know(task: *const u8) {
             _ if draw == CLIP.load(Relaxed) => {
                 let [x, y, _, height]: [i32; 4] = at(task, 0x58);
                 MAP.store(height > 0 && x >= 300 && y + height <= -80, Relaxed);
-                return if MAP.load(Relaxed) { SHIFT.store(MARGIN.load(Relaxed), Relaxed) };
+                return if MAP.load(Relaxed) { SHIFT.store(edge(), Relaxed) };
             }
             _ if MAP.load(Relaxed) => {
-                SHIFT.store(MARGIN.load(Relaxed), Relaxed);
+                SHIFT.store(edge(), Relaxed);
                 return NOW.store(HUD, Relaxed);
             }
             _ => return,
@@ -99,13 +100,18 @@ unsafe extern "win64" fn know(task: *const u8) {
             let part = |i: usize| parts.add(i * 0x138);
             let xs = (0..count as usize).filter(|i| count == 1 || at::<u8>(part(*i), 0xf3) & 4 != 0).map(|i| at::<f32>(part(i), 0x84));
             let (from, to) = xs.fold((f32::MAX, f32::MIN), |(from, to), x| (from.min(x), to.max(x)));
-            SHIFT.store(side((from + to) / 2.0) * MARGIN.load(Relaxed), Relaxed);
+            SHIFT.store(side((from + to) / 2.0) * edge(), Relaxed);
             HUD
         } else {
             MENU
         }
     };
     NOW.store(now, Relaxed);
+}
+
+/// How far the HUD moves to reach the edge, which it doesn't if it's set to stay in the middle.
+fn edge() -> i32 {
+    if CENTERED.load(Relaxed) { 0 } else { MARGIN.load(Relaxed) }
 }
 
 /// Which edge of the screen something on the HUD belongs to, -1 for the left and 1 for the right.

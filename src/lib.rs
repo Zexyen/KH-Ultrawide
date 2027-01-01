@@ -12,6 +12,7 @@
 mod bbs;
 mod kh1;
 mod kh3d;
+mod settings;
 
 use std::arch::naked_asm;
 use std::ops::Range;
@@ -20,13 +21,15 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering:
 
 /// How far the screen reaches past each side of the 512 wide 4:3 layout. The game only knows 16:9's 85.
 static MARGIN: AtomicI32 = AtomicI32::new(85);
+/// The same for Kingdom Hearts II's HUD, which can also stay where 16:9 ends.
+static EDGE: AtomicI32 = AtomicI32::new(85);
 /// How far it reaches past the top and bottom of 16:9's 416 lines, on screens taller than that.
 static TALL: AtomicI32 = AtomicI32::new(0);
 
 /// Turns the 85 or -85 in eax that anchors something to the right or left into the real margin.
 #[unsafe(naked)]
 extern "C" fn anchor() {
-    naked_asm!("test eax, eax", "jz 2f", "mov eax, [rip + {m}]", "jns 2f", "neg eax", "2: ret", m = sym MARGIN)
+    naked_asm!("test eax, eax", "jz 2f", "mov eax, [rip + {m}]", "jns 2f", "neg eax", "2: ret", m = sym EDGE)
 }
 
 /// Replaces an instruction that loads an anchor into a register.
@@ -76,7 +79,7 @@ macro_rules! side {
                 concat!("cmp ", $side, ", 1"), "ja 3f", "jb 2f",
                 "add eax, [rip + {m}]", "ret",
                 "2: sub eax, [rip + {m}]", "3: ret",
-                m = sym MARGIN
+                m = sym EDGE
             )
         }
     };
@@ -88,13 +91,13 @@ side!(side_r12, "r12d");
 /// The digits of the experience you need for the next level, and of the munny you picked up.
 #[unsafe(naked)]
 extern "C" fn digits() {
-    naked_asm!("inc esi", "mov eax, r14d", "sub eax, [rip + {m}]", "ret", m = sym MARGIN)
+    naked_asm!("inc esi", "mov eax, r14d", "sub eax, [rip + {m}]", "ret", m = sym EDGE)
 }
 
 /// The area the information window's text is cut to has no anchor, it starts at 0.
 #[unsafe(naked)]
 extern "C" fn information() {
-    naked_asm!("movzx r9d, ax", "mov edx, 85", "sub edx, [rip + {m}]", "ret", m = sym MARGIN)
+    naked_asm!("movzx r9d, ax", "mov edx, 85", "sub edx, [rip + {m}]", "ret", m = sym EDGE)
 }
 
 /// Level up text on the right. Replaces "mov reg, 85".
@@ -102,7 +105,7 @@ macro_rules! right {
     ($name:ident, $to:literal) => {
         #[unsafe(naked)]
         extern "C" fn $name() {
-            naked_asm!(concat!("mov ", $to, ", [rip + {m}]"), "ret", m = sym MARGIN)
+            naked_asm!(concat!("mov ", $to, ", [rip + {m}]"), "ret", m = sym EDGE)
         }
     };
 }
@@ -116,7 +119,7 @@ macro_rules! left {
         extern "C" fn $name() {
             naked_asm!(
                 concat!("mov ", $to, ", [rip + {m}]"), concat!("not ", $to), concat!("lea ", $to, ", ", $plus_one), "ret",
-                m = sym MARGIN
+                m = sym EDGE
             )
         }
     };
@@ -484,16 +487,19 @@ fn view(image: &[u8]) -> Result<usize, String> {
     Ok(follow(image, getter + 0x35) + 0x10)
 }
 
+/// Where `len` bytes are free after the code. The rest of its last page is empty, which leaves room for jumps to this
+/// DLL, too far away for the short calls that fit in the game's code.
+fn free(image: &[u8], len: usize) -> Result<usize, String> {
+    let end = code(image).end;
+    let rest = image.get(end..end.next_multiple_of(4096)).ok_or("the code is cut short")?;
+    let start = (end + rest.iter().rposition(|b| *b != 0).map_or(0, |i| i + 1)).next_multiple_of(16);
+    if start + len > end + rest.len() { Err("no room after the game's code".into()) } else { Ok(start) }
+}
+
 /// Replaces the code of all `hooks` with calls. Nothing is changed unless all of it is found.
 fn patch(image: &mut [u8], hooks: &[Hook]) -> Result<(), String> {
     let Range { start, end } = code(image);
-    // The rest of the code's last page is empty, which leaves room for jumps to this DLL, too far away for
-    // the short calls that fit in the game's code.
-    let jumps = end.next_multiple_of(16);
-    let room = jumps..jumps + hooks.len() * 16;
-    if room.end > end.next_multiple_of(4096) || image.get(room).is_none_or(|r| r.iter().any(|b| *b != 0)) {
-        return Err("no room after the game's code".into());
-    }
+    let jumps = free(image, hooks.len() * 16)?;
     let sites: Vec<_> =
         hooks.iter().map(|(p, count, ..)| find(&image[start..end], p, *count)).collect::<Result<_, _>>()?;
     for (i, (sites, &(_, _, len, call))) in sites.iter().zip(hooks).enumerate() {
@@ -565,6 +571,13 @@ const BBS: &str = "KINGDOM HEARTS Birth by Sleep FINAL MIX.exe";
 const KH3D: &str = "KINGDOM HEARTS Dream Drop Distance.exe";
 static GAME: OnceLock<Game> = OnceLock::new();
 
+/// Leaves a note next to the game.
+fn log(text: &str) {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::fs::write(exe.with_file_name("ultrawide.log"), format!("{text}\n"));
+    }
+}
+
 #[cfg(windows)]
 #[unsafe(no_mangle)]
 #[allow(non_snake_case)]
@@ -580,15 +593,26 @@ unsafe extern "C" fn OnInit(_mod: *const u16) {
         let image = std::slice::from_raw_parts_mut(base, int(int(0x3c) + 80));
         let is = |name| std::env::current_exe().is_ok_and(|exe| exe.ends_with(name));
         let patch = if is(KH1) { patch_kh1 } else if is(BBS) { patch_bbs } else if is(KH3D) { patch_kh3d } else { patch_kh2 };
-        patch(image, base as usize)
+        let patched = patch(image, base as usize);
+        if let Ok(game) = &patched {
+            let (key, add): (_, fn(&mut [u8], usize) -> _) = match game.own {
+                Own::Kh1 { .. } => ("kh1_hud", kh1::add),
+                Own::Kh2 { .. } => ("kh2_hud", settings::add),
+                Own::Bbs => ("bbs_hud", bbs::add),
+                // Only from the file, as its Config menu has no row for it.
+                Own::Kh3d => ("kh3d_hud", |_, _| Ok(())),
+            };
+            settings::load(key);
+            // The rest works without it.
+            if let Err(e) = add(image, base as usize) {
+                log(&format!("no HUD Position in the Config menu: {e}"));
+            }
+        }
+        patched
     };
     match patched {
         Ok(game) => _ = GAME.set(game),
-        Err(e) => {
-            if let Ok(exe) = std::env::current_exe() {
-                let _ = std::fs::write(exe.with_file_name("ultrawide.log"), format!("not supported, left as it was: {e}\n"));
-            }
-        }
+        Err(e) => log(&format!("not supported, left as it was: {e}")),
     }
 }
 
@@ -619,6 +643,7 @@ unsafe extern "C" fn OnFrame() {
             Own::Kh1 { reach } => return kh1::frame(reach as *mut [i32; 2], exact),
             Own::Kh2 { area, sides } => (area, sides),
         };
+        EDGE.store(if settings::CENTERED.load(Relaxed) { 85 } else { margin }, Relaxed);
         let shift = if SHOP.swap(false, Relaxed) { 85 - margin } else { 0 };
         SHIFT.store(shift, Relaxed);
         SHIFT_PART.store((shift as f32 / 512.0).to_bits(), Relaxed);
@@ -734,8 +759,18 @@ mod tests {
             if let Own::Kh2 { sides, .. } = found.own {
                 assert_eq!(sides.map(|s| image[s]), [0x3f; 2]);
             }
+            let add: Option<fn(&mut [u8], usize) -> _> = match found.own {
+                Own::Kh1 { .. } => Some(kh1::add),
+                Own::Kh2 { .. } => Some(settings::add),
+                Own::Bbs => Some(bbs::add),
+                Own::Kh3d => None,
+            };
+            if let Some(add) = add {
+                add(&mut image, 0).unwrap();
+                assert!(add(&mut image, 0).is_err(), "added twice in {exe}");
+            }
             let changed = image.iter().zip(&before).filter(|(a, b)| a != b).count();
-            assert!(changed > 30 && changed < 800, "{changed} bytes changed in {exe}");
+            assert!(changed > 30 && changed < 1000, "{changed} bytes changed in {exe}");
             assert!(patch(&mut image, 0).is_err(), "patched twice");
             if let Some(out) = std::env::var_os("ULTRAWIDE_DUMP") {
                 std::fs::write(std::path::Path::new(&out).join(exe), &image).unwrap();

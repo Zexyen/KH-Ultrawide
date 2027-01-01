@@ -1,8 +1,8 @@
-//! Ultrawide and 16:10 support for Kingdom Hearts, Kingdom Hearts II and Birth by Sleep, as a plugin for Keyhole or
-//! Panacea.
+//! Ultrawide and 16:10 support for Kingdom Hearts, Kingdom Hearts II, Birth by Sleep and Dream Drop Distance, as a
+//! plugin for Keyhole or Panacea.
 //!
-//! What only the first game needs is in `kh1` and Birth by Sleep's part is in `bbs`, the rest here is for the second
-//! game or all of them. They have the same engine but not much else in common.
+//! What only the first game needs is in `kh1`, Birth by Sleep's part is in `bbs` and Dream Drop Distance's in `kh3d`,
+//! the rest here is for the second game or all of them. They have the same engine but not much else in common.
 //!
 //! The game already draws the scene as big as the window, then paints bars over everything outside
 //! 16:9. This removes the bars, stops the game from skipping models outside the 16:9 view and stretches
@@ -11,6 +11,7 @@
 #![cfg(any(windows, test))]
 mod bbs;
 mod kh1;
+mod kh3d;
 
 use std::arch::naked_asm;
 use std::ops::Range;
@@ -438,6 +439,7 @@ enum Own {
     /// World and room, and the sides of the view a model can be skipped for being outside of, one bit each.
     Kh2 { area: usize, sides: [usize; 2] },
     Bbs,
+    Kh3d,
 }
 
 fn int(image: &[u8], at: usize) -> usize {
@@ -539,6 +541,15 @@ fn patch_bbs(image: &mut [u8], base: usize) -> Result<Game, String> {
     Ok(game)
 }
 
+fn patch_kh3d(image: &mut [u8], base: usize) -> Result<Game, String> {
+    let game = Game { view: base + view(image)?, half: (kh3d::SIZE.0 / 2.0, kh3d::SIZE.1 / 2.0), own: Own::Kh3d };
+    for (to, pattern) in kh3d::DRAW {
+        to.store(base + one(image, pattern)?, Relaxed);
+    }
+    patch(image, &kh3d::HOOKS)?;
+    Ok(game)
+}
+
 /// The margin beside the 4:3 layout. Up to 16:9 it stays as the game has it.
 fn margin(width: f32, height: f32, half: f32) -> f32 {
     half * (width / height * 9.0 / 16.0).max(1.0) - 256.0
@@ -551,6 +562,7 @@ fn tall(width: f32, height: f32, half: f32) -> i32 {
 
 const KH1: &str = "KINGDOM HEARTS FINAL MIX.exe";
 const BBS: &str = "KINGDOM HEARTS Birth by Sleep FINAL MIX.exe";
+const KH3D: &str = "KINGDOM HEARTS Dream Drop Distance.exe";
 static GAME: OnceLock<Game> = OnceLock::new();
 
 #[cfg(windows)]
@@ -567,7 +579,7 @@ unsafe extern "C" fn OnInit(_mod: *const u16) {
         let int = |o: usize| base.add(o).cast::<u32>().read_unaligned() as usize;
         let image = std::slice::from_raw_parts_mut(base, int(int(0x3c) + 80));
         let is = |name| std::env::current_exe().is_ok_and(|exe| exe.ends_with(name));
-        let patch = if is(KH1) { patch_kh1 } else if is(BBS) { patch_bbs } else { patch_kh2 };
+        let patch = if is(KH1) { patch_kh1 } else if is(BBS) { patch_bbs } else if is(KH3D) { patch_kh3d } else { patch_kh2 };
         patch(image, base as usize)
     };
     match patched {
@@ -603,6 +615,7 @@ unsafe extern "C" fn OnFrame() {
                 MARGIN.store(if still { 0 } else { (exact + 256.0 - game.half.0) as i32 }, Relaxed);
                 return if still { TALL.store(0, Relaxed) };
             }
+            Own::Kh3d => return MARGIN.store((exact + 256.0 - game.half.0) as i32, Relaxed),
             Own::Kh1 { reach } => return kh1::frame(reach as *mut [i32; 2], exact),
             Own::Kh2 { area, sides } => (area, sides),
         };
@@ -698,11 +711,16 @@ mod tests {
     #[ignore]
     fn finds_everything_in_the_games() {
         let folder = std::path::PathBuf::from(std::env::var_os("KEYHOLE_GAME").expect("set KEYHOLE_GAME"));
-        for (exe, patch) in [
+        let games = [
             (KH1, patch_kh1 as fn(&mut [u8], usize) -> _),
             (BBS, patch_bbs),
             ("KINGDOM HEARTS II FINAL MIX.exe", patch_kh2),
-        ] {
+            (KH3D, patch_kh3d),
+        ];
+        // Dream Drop Distance is sold apart from the others, so it has a folder of its own.
+        let here: Vec<_> = games.into_iter().filter(|(exe, _)| folder.join(exe).is_file()).collect();
+        assert!(here.len() == 3 || here.iter().any(|(exe, _)| *exe == KH3D), "games are missing from {}", folder.display());
+        for (exe, patch) in here {
             let file = std::fs::read(folder.join(exe)).unwrap();
             let pe = int(&file, 0x3c);
             let mut image = vec![0; int(&file, pe + 80)];

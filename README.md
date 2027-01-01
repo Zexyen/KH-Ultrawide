@@ -1,7 +1,7 @@
 # KH Ultrawide
 
-Arbitrary Aspect Ratio (21:9 / 32:9 / 16:10) support for Kingdom Hearts Final Mix, Kingdom Hearts II Final Mix and Birth by Sleep Final Mix
-(PC, Steam), as a mod for [Keyhole](https://github.com/Zexyen/Keyhole). It's meant for any screen that isn't 16:9,
+Arbitrary Aspect Ratio (21:9 / 32:9 / 16:10) support for Kingdom Hearts Final Mix, Kingdom Hearts II Final Mix, Birth by Sleep Final Mix
+and Dream Drop Distance HD (PC, Steam), as a mod for [Keyhole](https://github.com/Zexyen/Keyhole). It's meant for any screen that isn't 16:9,
 and 16:9 looks the same as without it.
 
 The games already draw the scene as big as the window but cover everything outside 16:9 with bars. This mod:
@@ -23,13 +23,19 @@ Some of Birth by Sleep's cutscenes have a drawn picture for a background instead
 16:9 in those, so they keep their black bars. On ultrawide screens the scores and the map on the Command Board stay
 where they are at 16:9.
 
+Dream Drop Distance was only tried in its first hour or so: the Ursula fight, the first dive and Traverse Town up to
+your first Spirit. Later worlds, the world map, Flick Rush and Riku's side haven't been checked, so something there may
+still be in the wrong place or end at 16:9. Some versions of Proton show only a black screen in this game, with or
+without mods. Proton 9.0 and GE-Proton11-9 worked.
+
 ## Install
 
 In Keyhole's mod manager, install `Zexyen/KH-Ultrawide`, turn it on and restart the game. Since v0.1.4 each game has
 its own list of mods, so install it in the list of every game you want it in.
 
 By hand, copy `mod.yml` and `ultrawide.dll` into `mods/ultrawide/` in the game folder for Kingdom Hearts II, into
-`mods/kh1/ultrawide/` for the first game and into `mods/bbs/ultrawide/` for Birth by Sleep.
+`mods/kh1/ultrawide/` for the first game, into `mods/bbs/ultrawide/` for Birth by Sleep and into `mods/kh3d/ultrawide/`
+for Dream Drop Distance.
 
 Then set Game Settings > Display > Screen Mode to Borderless Fullscreen, which always uses the size of your screen.
 Fullscreen only fills it if you pick your screen's own resolution, and Windowed only offers 16:9 sizes. Steam Cloud
@@ -50,9 +56,11 @@ If the mod doesn't recognise the game's code it changes nothing and says why in 
     cargo test
     KEYHOLE_GAME=<game folder> cargo test -- --ignored    # finds every place it changes in your copy of the games
 
+Dream Drop Distance is in the HD 2.8 folder, so run the last one again with that folder to check it.
+
 `play.py` checks the mod in Kingdom Hearts II on Linux. It plays by itself
 with the mods you have installed, takes pictures of the title, menus, shop, save point, world map and fades, and
-reports any that don't fill the screen. The other two games have to be tried by hand.
+reports any that don't fill the screen. The other games have to be tried by hand.
 
     ./play.py <game folder> --mod .                             this folder's build at 3440x1440, all three runs
     ./play.py <game folder> --mod . --size 1920x1200 garden     one run at another size

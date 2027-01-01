@@ -243,7 +243,7 @@ fn menu(v: [f32; 4], all: (f32, f32), drawn: f32, size: f32, more: f32, pause: b
 }
 
 /// The title's logo and entries go left and the artwork goes right.
-fn title(v: [f32; 4], all: (f32, f32), drawn: f32, size: f32, more: f32, tall: bool) -> [f32; 4] {
+pub fn title(v: [f32; 4], all: (f32, f32), drawn: f32, size: f32, more: f32, tall: bool) -> [f32; 4] {
     let (from, to) = (v.iter().copied().fold(f32::MAX, f32::min), v.iter().copied().fold(f32::MIN, f32::max));
     match () {
         _ if from <= 0.0 && to >= size => menu(v, all, drawn, size, more, false),

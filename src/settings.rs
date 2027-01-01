@@ -1,7 +1,9 @@
-//! The HUD Position row in Kingdom Hearts II's own Config menu, and the file that remembers it.
+//! The HUD Position row in the games' own Config menus: the file that remembers it, and Kingdom Hearts II's row. The
+//! other two are in `kh1` and `bbs`.
 use crate::{Hook, code, follow, free, one, patch};
 use std::arch::naked_asm;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
 /// If the HUD stays where it is at 16:9.
@@ -17,27 +19,31 @@ const NEW: usize = ROWS - 1;
 /// The game's own text ends well before these numbers.
 const TEXT: u16 = 0x7e00;
 static LINES: [&[u8]; 5] = [
-    &encode(b"HUD Position\0"),
-    &encode(b"Full Screen\0"),
-    &encode(b"Centered\0"),
-    &encode(b"Move the HUD to the edges of wide screens.\0"),
-    &encode(b"Keep the HUD in the middle, where 16:9 ends.\0"),
+    &encode(b"HUD Position\0", FONT),
+    &encode(b"Full Screen\0", FONT),
+    &encode(b"Centered\0", FONT),
+    &encode(b"Move the HUD to the edges of wide screens.\0", FONT),
+    &encode(b"Keep the HUD in the middle, where 16:9 ends.\0", FONT),
 ];
 
+/// What the game has for `A`, `a`, `0`, a comma, a full stop and a colon.
+const FONT: [u8; 6] = [0x2e, 0x9a, 0x90, 0x50, 0x4f, 0x52];
+
 /// Turns text into the game's own characters. The 0 at the end stays.
-const fn encode<const N: usize>(text: &[u8; N]) -> [u8; N] {
+pub const fn encode<const N: usize>(text: &[u8; N], font: [u8; 6]) -> [u8; N] {
     let mut out = [0; N];
     let mut i = 0;
     while i < N {
         out[i] = match text[i] {
             0 => 0,
             b' ' => 1,
-            b'.' => 0x4f,
-            b',' => 0x50,
-            b':' => 0x52,
-            c @ b'0'..=b'9' => c - b'0' + 0x90,
-            c @ b'A'..=b'Z' => c - b'A' + 0x2e,
-            c @ b'a'..=b'z' => c - b'a' + 0x9a,
+            b'\n' => 2,
+            c @ b'A'..=b'Z' => c - b'A' + font[0],
+            c @ b'a'..=b'z' => c - b'a' + font[1],
+            c @ b'0'..=b'9' => c - b'0' + font[2],
+            b',' => font[3],
+            b'.' => font[4],
+            b':' => font[5],
             _ => panic!("no such character"),
         };
         i += 1;
@@ -83,14 +89,21 @@ unsafe extern "win64" fn fill() {
 /// The start of the function that applies the rows when you leave the menu.
 #[unsafe(naked)]
 extern "C" fn close() {
-    naked_asm!("mov [rsp + 0x10], rbx", "sub rsp, 0x20", "call {k}", "add rsp, 0x20", "ret", k = sym keep)
+    naked_asm!("mov [rsp + 0x10], rbx", "sub rsp, 0x20", "call {k}", "add rsp, 0x20", "ret", k = sym apply)
 }
 
-unsafe extern "win64" fn keep() {
-    let centered = unsafe { (VALUES.load(Relaxed) as *const *const u8).read().add(NEW).read() } == 1;
+unsafe extern "win64" fn apply() {
+    keep(unsafe { (VALUES.load(Relaxed) as *const *const u8).read().add(NEW).read() } == 1);
+}
+
+/// What the game's line in the file starts with.
+static KEY: OnceLock<&str> = OnceLock::new();
+
+/// Moves the HUD and saves that, if it changed.
+pub fn keep(centered: bool) {
     if CENTERED.swap(centered, Relaxed) != centered
-        && let Some(file) = file()
-        && let Err(e) = std::fs::write(&file, write(centered))
+        && let (Some(file), Some(key)) = (file(), KEY.get())
+        && let Err(e) = std::fs::write(&file, write(&std::fs::read_to_string(&file).unwrap_or_default(), key, centered))
     {
         crate::log(&format!("could not save {}: {e}", file.display()));
     }
@@ -101,17 +114,24 @@ fn file() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.with_file_name("ultrawide.cfg"))
 }
 
-fn write(centered: bool) -> String {
-    format!("kh2_hud = {}\n", if centered { "centered" } else { "full" })
+fn is(line: &str, key: &str) -> bool {
+    line.split_once('=').is_some_and(|(k, _)| k.trim() == key)
 }
 
-fn read(text: &str) -> bool {
-    text.lines().filter_map(|l| l.split_once('=')).any(|(k, v)| k.trim() == "kh2_hud" && v.trim() == "centered")
+/// The file's new text. The other games have their lines in it too.
+fn write(old: &str, key: &str, centered: bool) -> String {
+    let others: String = old.lines().filter(|l| !is(l, key)).map(|l| format!("{l}\n")).collect();
+    others + &format!("{key} = {}\n", if centered { "centered" } else { "full" })
+}
+
+fn read(text: &str, key: &str) -> bool {
+    text.lines().any(|l| is(l, key) && l.ends_with("centered"))
 }
 
 #[cfg(windows)]
-pub fn load() {
-    CENTERED.store(file().and_then(|f| std::fs::read_to_string(f).ok()).is_some_and(|t| read(&t)), Relaxed);
+pub fn load(key: &'static str) {
+    _ = KEY.set(key);
+    CENTERED.store(file().and_then(|f| std::fs::read_to_string(f).ok()).is_some_and(|t| read(&t, key)), Relaxed);
 }
 
 const BUILD_CALL: &str = "83fb08 0f8c???????? |e8???????? b924000000 e8";
@@ -193,7 +213,9 @@ mod tests {
 
     #[test]
     fn remembers_the_hud() {
-        assert!(read(&write(true)) && !read(&write(false)));
-        assert!(read("# mine\r\nkh2_hud=centered\r\n") && !read("") && !read("hud = centered"));
+        let both = write(&write("# mine", "kh2_hud", true), "kh1_hud", false);
+        assert!(read(&both, "kh2_hud") && !read(&both, "kh1_hud") && !read("", "kh2_hud"));
+        assert_eq!(write(&both, "kh2_hud", false), "# mine\nkh1_hud = full\nkh2_hud = full\n");
+        assert!(read("kh2_hud=centered\r\n", "kh2_hud"));
     }
 }
